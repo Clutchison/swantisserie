@@ -26,6 +26,12 @@ useDraftsApp();
 /** A viewer of the draft who isn't one of its players. */
 const dave = { id: '80351110224678915', name: 'Dave' };
 
+/** What the api answers someone who isn't one of the draft's players. */
+const notAPlayer = {
+  error: 'not-a-player',
+  message: 'Only the draft’s players can take part in its tournament.',
+};
+
 let bobCookie: string;
 let carolCookie: string;
 
@@ -109,10 +115,7 @@ describe('dropping from a tournament', () => {
     await dropPlayer(id, carol.id, bobCookie).expect(403);
     expect(
       (await dropPlayer(id, dave.id, daveCookie).expect(403)).body,
-    ).toEqual({
-      error: 'not-a-player',
-      message: 'Only the draft’s players can take part in its tournament.',
-    });
+    ).toEqual(notAPlayer);
 
     expect((await tournamentView(id)).entries.some((e) => e.dropped)).toBe(
       false,
@@ -264,14 +267,11 @@ describe('reinstating a dropped player', () => {
     });
   });
 
-  it('refuses an organizer who isn’t one of the draft’s players as not a player, reinstating themselves', async () => {
+  it('refuses someone who isn’t one of the draft’s players as not a player, reinstating themselves as an organizer', async () => {
     const id = await playingTournament([aliceCookie, bobCookie]);
 
     expect(
       (await reinstate(id, carol.id, carolCookie).expect(403)).body,
-    ).toEqual({
-      error: 'not-a-player',
-      message: 'Only the draft’s players can take part in its tournament.',
-    });
+    ).toEqual(notAPlayer);
   });
 });
