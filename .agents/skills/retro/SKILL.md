@@ -24,6 +24,8 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 4. Present these candidates to the user, in order of severity.
 
+5. For each lesson the user accepts, ask whether it would help every project, not just this one. If it would, also file it on the starter repo the project was built from: read `starter_repo` from `.claude/starter.json` and run `gh issue create -R <starter_repo> --label lesson`, with the rule, why it exists, and its origin (this repo and what went wrong) in the body. If `starter_repo` is absent, tell the user and print the issue title and body instead.
+
 ## Reference
 
 ### Implementation vs Review
@@ -32,13 +34,13 @@ Remember that all work goes through two stages: implementation and review. The i
 
 The review agent has the least context pressure - it receives a diff, so no exploration needed. It often does not need to write code or debug.
 
-This means that the review agent should be responsible for imposing coding standards, not the implementation agent.
+This means that the review agent is responsible for enforcing coding standards. The implementation agent reads them before writing code, but review is where they are enforced.
 
 ### Files
 
 You have access to several files in the repo:
 
 - `CLAUDE.md`/`AGENTS.md`: these files are pushed to the context window of any agent working in this repo. They should be used incredibly sparingly, usually only for **navigation pointers** to other files.
-- `CODING_STANDARDS.md`: this file is read during review, not implementation. Add **navigation pointers** to docs folders if the standards file gets more than 1,000 lines long.
+- `CODING_STANDARDS.md`: implementers read this file before writing code, and review enforces it. Add **navigation pointers** to docs folders if the standards file gets more than 1,000 lines long.
 - Docs: use docs as references files, pointed to by other files. Look for existing docs before writing new ones.
 - Skills: use skills for docs (since their description goes into the agent's context window), or for user-invoked commands. Follow the advice in the `writing-for-agents` skill.

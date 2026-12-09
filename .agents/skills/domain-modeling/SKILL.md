@@ -39,6 +39,8 @@ If a `GLOSSARY-MAP.md` exists at the root, the repo has multiple contexts. The m
 
 Create files lazily: only when you have something to write. If no `GLOSSARY.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
 
+Before editing GLOSSARY.md, an ADR, research notes or .out-of-scope/, follow `docs/agents/issue-tracker.md` → Branch rules.
+
 ## During the session
 
 ### Challenge against the glossary
