@@ -102,7 +102,7 @@
     "scripts/update-skills",
     "skills-lock.json"
   ],
-  "version": "b858aa538473ec0cc466cd3d0621c91951506bbc",
+  "version": "9360d97dabfdb10632e51383452ff8514d86df05",
   "ci": "own",
   "skip_checks": [
     "25-glossary-avoid"
