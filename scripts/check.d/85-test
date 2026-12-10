@@ -1,0 +1,8 @@
+#!/bin/sh
+# Every workspace's tests. Each caps its vitest workers in its own config, so
+# pass no --maxWorkers (ng test rejects it). The api's race specs run only when
+# RACE_DATABASE_URL names a local Postgres; CI runs them in their own job.
+set -eu
+cd "$(dirname "$0")/../.."
+npm exec -w api -- prisma generate
+exec npm test

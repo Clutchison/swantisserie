@@ -92,10 +92,11 @@ jobs:
       - run: npm exec -w api -- prisma generate
       - run: npm test -w api -- --project race
 
-  # The one job a required status check would name, whatever the jobs above
-  # or the shard count: it passes only when every other job passed.
+  # The required status check (.github/ruleset.json, from claude-starter) names
+  # this job, `check`, whatever the jobs above or the shard count: it passes
+  # only when every other job passed. Renaming it blocks every merge.
   all-passed:
-    name: CI passed
+    name: check
     if: always()
     needs: [static, web-tests, api-tests, race-tests]
     runs-on: ubuntu-latest

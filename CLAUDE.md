@@ -20,12 +20,38 @@ Mutation testing (Stryker, engine, web and api) is in `docs/agents/mutation-test
 
 ## Domain
 
-- **Read** `GLOSSARY.md` before naming a domain concept: in code, tests, tickets, PRs or UI copy. Use its terms, not the ones it lists under _Avoid_.
-- **Write** to it, via the `domain-modeling` skill, the moment a domain term is introduced, renamed or redefined. Keep it a glossary: definitions only, no implementation detail.
-- **Respect** `docs/adr/`: read the ADRs that touch the area you work in, and say so explicitly when your work contradicts one. Read `docs/agents/adrs.md` before writing an ADR, and whenever your change contradicts an ADR, makes something in one untrue, or builds one marked not yet built.
+- **Write** to `GLOSSARY.md`, via the `domain-modeling` skill, the moment a domain term is introduced, renamed or redefined. Keep it a glossary: definitions only, no implementation detail. Its _Avoid_ lists name a word for one concept, not everywhere, so `scripts/check` skips the starter's glossary step (`skip_checks` in `.claude/starter.json`): check every new name against them yourself before each commit.
+- **Respect** `docs/adr/`: read the ADRs that touch the area you work in, and say so explicitly when your work contradicts one. Every ADR here carries a status line: read `docs/agents/adr-status.md` before writing an ADR, and whenever your change contradicts an ADR, makes something in one untrue, or builds one marked not yet built.
 
 ## Tickets
 
-- **Issue tracker**: GitHub Issues through `gh`; read `docs/agents/issue-tracker.md` before a tracker operation or naming a branch.
-- **Triage labels**: `docs/agents/triage-labels.md`.
+- **`decided`**: a label for an issue that asks a question rather than for a change, such as which side owns a rule. When triage settles it, record the decision (an ADR or `GLOSSARY.md`) on the branch the Branch rules name, comment it on the tickets that carry the work, then close the issue with `decided` in place of its other state label; `wontfix` would read as rejected. `tracking` is retired: label a new parent issue `spec`.
+- **Before `/implement-spec` starts on a spec**, assign the spec to yourself (`gh issue edit <spec> --add-assignee @me`), so its tickets drop out of the next-ticket candidates.
 - **Implementation order**: when choosing the next ticket, or ordering one ticket before another, read `docs/agents/implementation-order.md`.
+
+## CI and deploys
+
+- CI is this repo's own `.github/workflows/ci.yml` (`"ci": "own"` in `.claude/starter.json`): parallel jobs, the api tests sharded, the race specs on a real Postgres. Its last job, `check`, is the status the `main` ruleset requires; keep that name.
+- Heroku deploys `main` once CI passes, so merging to `main` is the deploy.
+
+<!-- starter:begin -->
+## Agent docs
+
+- **Issues, hand-backs and Branch rules**: `docs/agents/issue-tracker.md`. Read it before you file, read or close an issue, and before your first branch, commit or PR of a session.
+- **Triage labels**: `docs/agents/triage-labels.md`.
+- **Domain**: read `GLOSSARY.md` before naming a domain concept; `docs/agents/domain.md` says when to write to it and to `docs/adr/` (ADR format: `docs/agents/adrs.md`).
+- **Managed files** change only upstream in claude-starter, then `starter update`, because `starter update` overwrites an edit made here. A file is managed when it exists as a plain file (not under `_seed/`) in `<source>/template/<layer>/` for a layer in `.claude/starter.json`. Text outside the `starter:begin`/`starter:end` markers is this project's own.
+
+## Workflow
+
+- **Every change**: issue → branch → PR → `scripts/check` green → merge when the user says. Read `docs/agents/git-workflow.md` before your first commit of a session; Branch rules are in `docs/agents/issue-tracker.md`.
+- **`scripts/check` is the one definition of green**: the pre-commit hook and CI run it. Run it before every push and fix what it reports.
+- **Fresh worktree: run `scripts/setup` first**; without it the check tests a stale build.
+- **Coding rules**: read `CODING_STANDARDS.md`, when it exists, before writing code.
+
+## Specs (full process)
+
+- **Building a spec**: spec → spec branch → tickets squashed in → three-axis review → PR → `/retro-for-spec`. The steps: `docs/agents/spec-workflow.md`. These override `implement-spec`, `implement`, `to-tickets`, `code-review` and `retro` wherever they disagree.
+- **Writing tickets, building one, reviewing, retros**: the rules are in `docs/agents/implementing.md`. Read it before slicing a spec or starting an implementer.
+- **An implementer** follows `docs/agents/implementer-brief.md`, with its slots filled by the orchestrator.
+<!-- starter:end -->

@@ -1,12 +1,16 @@
 # Triage labels
 
-Our tracker uses the canonical triage role names as its label strings, unchanged: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. Two more labels are ours only:
+The skills speak of five triage roles; this tracker uses the role names as its label strings, unchanged. With the GitHub tracker they are issue labels; with the local tracker they are the value of an issue file's `Status:` line.
 
-- **`decided`**: a state for an issue that asks a question rather than for a change, such as which side owns a rule. When triage settles it, record the decision (an ADR or `GLOSSARY.md`) on the branch `issue-tracker.md` names for it, comment it on the tickets that carry the work, then close the issue with `decided` in place of its other state label; `wontfix` would read as rejected.
-- **`spec`**: marks an issue written by `/to-spec`, which applies `spec` together with `ready-for-agent`. A spec is the one kind of issue with tickets under it, apart from a wayfinder map (`issue-tracker.md`).
-  - Its sub-issues are its tickets, and each one can merge to main on its own.
-  - The user chooses whether to build it with `/implement-spec` or ticket by ticket with `/implement`. Before `/implement-spec` starts on a spec, assign the spec to yourself (`gh issue edit <spec> --add-assignee @me`), so its tickets drop out of the next-ticket candidates.
-  - Whoever closes its last open ticket closes the spec.
-  - Specs sit side by side as peers, never one inside another, ordered as `implementation-order.md` says. Decisions several specs share go in an ADR or `GLOSSARY.md`.
+| Label             | Meaning                                         |
+| ----------------- | ----------------------------------------------- |
+| `needs-triage`    | The maintainer has to evaluate it               |
+| `needs-info`      | Waiting on the reporter for more information    |
+| `ready-for-agent` | Fully specified; an agent can build it unattended |
+| `ready-for-human` | Needs a human to do it                          |
+| `wontfix`         | Will not be actioned                            |
 
-`tracking` is retired: it stays on closed issues as history. Label a new parent issue `spec`.
+Two more labels, outside the triage roles:
+
+- **`spec`**: a parent issue written by `/to-spec`. Its sub-issues are its tickets. Specs sit side by side, never one inside another.
+- **`lesson`**: a rule learned in a real project that would help every project. Filed on the claude-starter repo, not this one, by `/retro` or by a ticket of a `/retro-for-spec` spec; claude-starter turns each into a change to the template.
