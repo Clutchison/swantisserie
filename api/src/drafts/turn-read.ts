@@ -1,4 +1,10 @@
-import type { PlanBoard, Pool, SeatQueue } from 'engine';
+import type {
+  PlanBoard,
+  Pool,
+  QueuedCardAt,
+  SeatQueue,
+  TurnState,
+} from 'engine';
 import type { Prisma } from '../generated/prisma/client.js';
 import { EVENT_PLAYER } from './draft-events.js';
 import { SEAT_ORDER, type Transaction } from './draft-shapes.js';
@@ -51,32 +57,62 @@ export interface TurnRead {
   readonly pool: Pool;
   /** Each pool card's name, by pool card id. */
   readonly names: ReadonlyMap<string, string>;
-  /** The pool cards picked so far, in pick order; each pick is pushed on. */
-  picked: string[];
-}
-
-/** What the engine takes of a turn to work out a pick's effects. */
-export interface PickContext {
-  pool: Pool;
-  /** The pool cards picked so far, in pick order. */
+  /** The pool cards picked so far, in pick order; replaced after each pick. */
   picked: readonly string[];
 }
 
-/** The engine's view of the turn: each seat's queue state, with its queued copies, and what it needs besides. */
+/**
+ * The engine's view of the turn: its turn state, with each queued card as
+ * the engine's row, which carries the card's position and plan board
+ * through the engine's step, and the pool.
+ */
 export function engineView({ queues, pool, picked }: TurnRead): {
-  queues: SeatQueue[];
-  context: PickContext;
+  state: TurnState<QueuedCardAt>;
+  pool: Pool;
 } {
   return {
-    queues: queues.map(({ queue, ...state }) => ({
-      ...state,
-      queue: queue.map(({ poolCardId, board }) => ({
-        card: poolCardId,
-        board,
+    state: {
+      queues: queues.map(({ queue, ...state }) => ({
+        ...state,
+        queue: queue.map(toQueuedCardAt),
       })),
-    })),
-    context: { pool, picked },
+      picked,
+    },
+    pool,
   };
+}
+
+/**
+ * Sets `turnRead` from `next`, the turn state the engine's step leaves
+ * after a pick: each seat's queue state, its rows back as the api's, and the
+ * cards picked so far.
+ */
+export function setTurnReadFrom(
+  turnRead: TurnRead,
+  next: TurnState<QueuedCardAt>,
+): void {
+  turnRead.queues = next.queues.map(
+    ({ queue, stealBehavior, queuePaused }) => ({
+      queue: queue.map(toQueuedRow),
+      stealBehavior,
+      queuePaused,
+    }),
+  );
+  turnRead.picked = next.picked;
+}
+
+/** A queued card's row as the engine's row: `poolCardId` as `card`. */
+export function toQueuedCardAt({
+  poolCardId,
+  position,
+  board,
+}: QueuedRow): QueuedCardAt {
+  return { card: poolCardId, position, board };
+}
+
+/** The engine's queued row as the api's: `card` as `poolCardId`. */
+function toQueuedRow({ card, position, board }: QueuedCardAt): QueuedRow {
+  return { poolCardId: card, position, board };
 }
 
 /** Reads the draft for a turn; the caller holds the draft row lock. */

@@ -4,7 +4,7 @@ import { draftSize, readPickImport } from 'engine';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PickImportRefusedError } from './draft-errors.js';
 import { checkInLobby, DraftLock } from './draft-lock.js';
-import { planPicks } from './plan-picks.js';
+import { persistPickImportEffects } from './pick-effects.js';
 import {
   DRAFT_SIZE_FIELDS,
   MADE_PICK,
@@ -108,10 +108,10 @@ export class PickImportService {
           createdAt,
         })),
       });
-      await planPicks(
+      await persistPickImportEffects(
         tx,
         draftId,
-        // Stryker disable next-line ObjectLiteral: other drafts' picks change nothing in planPicks, as their cards are in no plan and have no copies in this draft's pool; and an empty select returns every scalar field, `MADE_PICK`'s included.
+        // Stryker disable next-line ObjectLiteral: other drafts' picks change nothing in persistPickImportEffects, as their cards are in no plan and have no copies in this draft's pool; and an empty select returns every scalar field, `MADE_PICK`'s included.
         await tx.pick.findMany({ where: { draftId }, select: MADE_PICK }),
       );
       await tx.queuedCard.deleteMany({ where: { player: { draftId } } });
