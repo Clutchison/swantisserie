@@ -10,12 +10,10 @@ import {
 import {
   agreedAdvancingPlayer,
   bracketRounds,
-  droppedPlayers,
   placeIn,
   tournamentResults,
   type PlayedBracketMatch,
   type RoundAndBracketPlace,
-  type TournamentMatch,
 } from 'engine';
 import { Prisma } from '../generated/prisma/client.js';
 import { reinstateRefusalOf } from './reinstate-steps.js';
@@ -28,6 +26,15 @@ import {
 } from './match-rules.js';
 import { droppable } from './tournament-matches.js';
 import { offersReopenRound, reopenRoundOf } from './reopen-round.js';
+import {
+  byUserId,
+  inReadOrder,
+  nextRoundPlayers,
+  roundsOf,
+  toOutcome,
+  TOURNAMENT_SO_FAR,
+  tournamentSoFar,
+} from './tournament-so-far.js';
 
 /**
  * What a read selects of a tournament for `decklistsRefusal`: how many of
@@ -51,7 +58,7 @@ export const TOURNAMENT_VIEW = {
   lastCompletedRound: true,
   reopenedRound: true,
   entries: {
-    orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+    orderBy: TOURNAMENT_SO_FAR.entries.orderBy,
     select: {
       id: true,
       dropped: true,
@@ -62,7 +69,7 @@ export const TOURNAMENT_VIEW = {
     },
   },
   matches: {
-    orderBy: [{ round: 'asc' }, { id: 'asc' }],
+    orderBy: TOURNAMENT_SO_FAR.matches.orderBy,
     select: {
       id: true,
       round: true,
@@ -116,46 +123,25 @@ type MatchRow = TournamentRow['matches'][number];
  * join order, its tournament rounds in order, each one's matches and byes in
  * bracket place order in single elimination, and otherwise in the order of
  * their first players' joining, and its standings, round count and trophy
- * holders as the engine's tournamentResults works them out. Round robin,
- * which has no tournament rounds, reads as one round of every match, with
- * no byes.
+ * holders as the engine's tournamentResults works them out from the
+ * tournament so far, by user id. Round robin, which has no tournament
+ * rounds, reads as one round of every match, with no byes.
  */
 export function toTournamentView(row: TournamentRow): TournamentView {
-  const order = new Map(row.entries.map((entry, i) => [entry.id, i]));
   const entryById = new Map(row.entries.map((entry) => [entry.id, entry]));
   const entryOf = (entryId: string) => entryById.get(entryId)!;
   const user = (entryId: string) => entryOf(entryId).player.userId;
   const toMatch = (match: MatchRow) => toMatchView(match, entryOf, row);
 
-  const rounds: TournamentRoundView[] = [];
-  const sorted = [...row.matches].sort(
-    (a, b) =>
-      (row.format === 'RoundRobin' ? 0 : a.round - b.round) ||
-      (a.bracketPlace ?? 0) - (b.bracketPlace ?? 0) ||
-      order.get(a.firstEntryId)! - order.get(b.firstEntryId)! ||
-      (order.get(a.secondEntryId ?? '') ?? -1) -
-        (order.get(b.secondEntryId ?? '') ?? -1),
+  const rounds = roundsOf(row).map(
+    ({ round, matches, byes }): TournamentRoundView => ({
+      round,
+      correctable: correctionRefusal(row, round) === null,
+      matches: matches.map(toMatch),
+      byes: byes.map((bye) => user(bye.firstEntryId)),
+    }),
   );
-  // Round robin has no tournament rounds: every match reads as round 1's,
-  // and the byes of tournaments started before that are left out.
-  const roundRobin = row.format === 'RoundRobin';
-  for (const match of sorted) {
-    const number = roundRobin ? 1 : match.round;
-    let round = rounds.at(-1);
-    if (round?.round !== number) {
-      round = {
-        round: number,
-        correctable: correctionRefusal(row, number) === null,
-        matches: [],
-        byes: [],
-      };
-      rounds.push(round);
-    }
-    if (match.secondEntryId !== null) round.matches.push(toMatch(match));
-    else if (!roundRobin) round.byes.push(user(match.firstEntryId));
-  }
 
-  const players = row.entries.map((entry) => entry.player.userId);
   const entries = row.entries.map((entry) => ({
     playerId: entry.player.userId,
     dropped: entry.dropped,
@@ -165,36 +151,21 @@ export function toTournamentView(row: TournamentRow): TournamentView {
     reinstateRefusal: reinstateRefusalOf(row, entry.id),
   }));
   const humans = row.entries.filter((entry) => !entry.player.user.isBot);
-  const dropped = droppedPlayers(entries);
-  const paired = pairedPlayers(rounds);
-  const nextRoundPlayers = (round: number) => paired.get(round + 1) ?? [];
-  const matches = rounds.flatMap((round) =>
-    round.matches.map((match) => ({
-      ...toTournamentMatch(match),
-      round: round.round,
-      nextRoundPlayers: nextRoundPlayers(round.round),
-    })),
-  );
-  const results = tournamentResults(row, {
-    state: row.state,
-    players,
-    // Seeds are set at Start; before it, single elimination has no standings.
-    seedOrder: [...row.entries]
-      .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0))
-      .map((entry) => entry.player.userId),
-    matches,
-    byes: rounds.map((round) => ({
-      round: round.round,
-      byes: round.byes,
-      nextRoundPlayers: nextRoundPlayers(round.round),
-    })),
-    dropped,
-    lastCompletedRound: row.lastCompletedRound,
-  });
+  const soFar = tournamentSoFar(row, byUserId);
+  const results = tournamentResults(row, soFar);
+  const dropped = soFar.dropped;
   const count = results.roundCount;
   const bracket =
     row.format === 'SingleElimination' && row.state !== 'Registration'
-      ? toBracket(row, count, sorted, user, toMatch, dropped, nextRoundPlayers)
+      ? toBracket(
+          row,
+          count,
+          inReadOrder(row),
+          user,
+          toMatch,
+          dropped,
+          (round) => nextRoundPlayers(soFar, round),
+        )
       : null;
   return {
     format: row.format,
@@ -202,7 +173,7 @@ export function toTournamentView(row: TournamentRow): TournamentView {
     publicDecklists: row.publicDecklists,
     showsDecklists: showsDecklists(row),
     state: row.state,
-    completedAt: row.completedAt?.toISOString() ?? null,
+    completedAt: completedAtOf(row),
     roundCount: count,
     lastCompletedRound: row.lastCompletedRound,
     entries,
@@ -221,21 +192,6 @@ export function toTournamentView(row: TournamentRow): TournamentView {
     })),
     trophyHolders: results.trophyHolders,
   };
-}
-
-/**
- * The players paired in each tournament round of `rounds`, in a match or a
- * bye, by its number.
- */
-function pairedPlayers(
-  rounds: readonly TournamentRoundView[],
-): Map<number, string[]> {
-  return new Map(
-    rounds.map((round) => [
-      round.round,
-      [...round.matches.flatMap((match) => match.players), ...round.byes],
-    ]),
-  );
 }
 
 /** What `decklistsRefusal` reads of a tournament. */
@@ -298,7 +254,7 @@ function toBracket(
   user: (entryId: string) => string,
   toMatch: (match: MatchRow) => MatchView,
   dropped: readonly string[],
-  nextRoundPlayers: (round: number) => string[],
+  nextRoundPlayers: (round: number) => readonly string[],
 ): BracketRoundView[] {
   const played = matches.map((match): PlayedBracketMatch => {
     const place: RoundAndBracketPlace = {
@@ -354,11 +310,6 @@ function toBracket(
       })),
     }),
   );
-}
-
-/** The player with each bye in `rounds`, once per bye. */
-export function byesOf(rounds: readonly TournamentRoundView[]): string[] {
-  return rounds.flatMap((round) => round.byes);
 }
 
 /**
@@ -421,49 +372,12 @@ function sameOutcome(
   return cleared.kind === outcome.kind;
 }
 
-/** The outcome of `match`, whose players, in its order, are `first` and `second`. */
-export function toOutcome(
-  match: Pick<
-    MatchRow,
-    | 'outcome'
-    | 'firstGames'
-    | 'secondGames'
-    | 'drawnGames'
-    | 'forfeitedBy'
-    | 'grantedTo'
-  >,
-  [first, second]: [string, string],
-): MatchOutcomeView {
-  switch (match.outcome) {
-    case 'Unreported':
-    case 'GrantedDraw':
-      return { kind: match.outcome };
-    case 'GameScore':
-      return {
-        kind: 'GameScore',
-        games: [match.firstGames, match.secondGames],
-        draws: match.drawnGames,
-      };
-    case 'Forfeit':
-      return {
-        kind: 'Forfeit',
-        forfeitedBy: match.forfeitedBy === 'First' ? first : second,
-      };
-    case 'GrantedWin':
-      return {
-        kind: 'GrantedWin',
-        winner: match.grantedTo === 'First' ? first : second,
-      };
-  }
-}
-
-/** `match` as the engine reads it: an unreported match has no outcome. */
-export function toTournamentMatch({
-  players,
-  outcome,
-}: MatchView): TournamentMatch {
-  return {
-    players,
-    outcome: outcome.kind === 'Unreported' ? null : outcome,
-  };
+/**
+ * When the tournament `row` completed, as an ISO date-time; null if it
+ * isn't complete, or completed before completion times were kept.
+ */
+export function completedAtOf(row: {
+  completedAt: Date | null;
+}): string | null {
+  return row.completedAt?.toISOString() ?? null;
 }
