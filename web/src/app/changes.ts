@@ -116,6 +116,15 @@ interface SendOptions {
   busyOnceMade?: boolean;
 }
 
+/**
+ * A change `make` has in flight: the place it was sent from, and, once its
+ * sender has gone, which places went with it.
+ */
+interface Making {
+  readonly place: FailurePlace;
+  goneWith: ((place: FailurePlace) => boolean) | null;
+}
+
 /** A change's failure: what it says, and where it shows. */
 interface Failure {
   readonly message: string;
@@ -150,11 +159,11 @@ export class Changes {
    */
   private press: Press | null = null;
   /**
-   * The change `make` has in flight, by the place it was sent from, and
-   * whether its sender has gone since (`clearFailuresFrom`), so its failure
-   * has nowhere to show.
+   * The change `make` has in flight, by the place it was sent from, and,
+   * should its sender have gone since (`clearFailuresFrom`), which places
+   * went with it, so its failure has nowhere to show.
    */
-  private making: { readonly place: FailurePlace; gone: boolean } | null = null;
+  private making: Making | null = null;
 
   /** A change is in flight: until it settles, the controls that send one ignore presses. */
   readonly changing = this.inFlight.asReadonly();
@@ -170,12 +179,14 @@ export class Changes {
   /**
    * Makes `change`, unless another is in flight, and answers whether it was
    * made: whether its request settled. It is sent only once the viewer goes
-   * ahead with what it `ask`s, if anything. Sending it clears the failures it
-   * `clears`. Should it fail, or asking throw, the failure shows at its
-   * place, saying the api's refusal message, or else its `failure`; a
-   * refusal also reads again what `reread` names. Focus is kept on the
-   * control it was pressed on, or else the first of `keep` here, or else
-   * the controls nearest it, those after it first. A change made says
+   * ahead with what it `ask`s, if anything, and only if its sender is still
+   * here then. Sending it clears the failures it `clears`. Should it fail,
+   * the failure shows at its place, saying the api's refusal message, or
+   * else its `failure`; a refusal also reads again what `reread` names.
+   * Should asking throw, nothing was sent, so nothing was refused: the
+   * failure says its `failure`, and nothing is read again. Focus is kept on
+   * the control it was pressed on, or else the first of `keep` here, or
+   * else the controls nearest it, those after it first. A change made says
    * `status`; `busyOnceMade` leaves the controls ignoring presses.
    */
   make({
@@ -191,11 +202,24 @@ export class Changes {
     ...options
   }: SentChange) {
     return this.sendMaking(async () => {
-      const making = { place, gone: false };
+      const making: Making = { place, goneWith: null };
       this.making = making;
+      const fail = (message: string) => {
+        if (making.goneWith) return;
+        this.failures.update((failures) => [
+          ...failures.filter((shown) => shown.place !== place),
+          { message, place, fallback },
+        ]);
+      };
       try {
-        // Not awaited when it asks nothing, so the change is sent at once, as pressed.
-        if (ask && !(await ask())) return false;
+        try {
+          // Not awaited when it asks nothing, so the change is sent at once, as pressed.
+          if (ask && !(await ask())) return false;
+        } catch (err) {
+          fail(typeof failure === 'string' ? failure : failure(err));
+          return false;
+        }
+        if (making.goneWith) return false;
         this.failures.update((failures) =>
           clears ? failures.filter((shown) => !clears.includes(shown.place)) : [],
         );
@@ -203,13 +227,7 @@ export class Changes {
         return true;
       } catch (err) {
         if (handles?.(err)) return false;
-        if (!making.gone) {
-          const message = changeFailure(err, failure, saysFailureOnRefusal);
-          this.failures.update((failures) => [
-            ...failures.filter((shown) => shown.place !== place),
-            { message, place, fallback },
-          ]);
-        }
+        fail(changeFailure(err, failure, saysFailureOnRefusal));
         if (isRefusal(err)) await this.rereadAfter(reread, err);
         return false;
       } finally {
@@ -240,10 +258,11 @@ export class Changes {
    * Shows `message` at `place`, as the failure of a change sent elsewhere,
    * such as from a dialog, in place of every failure showing; or, from a
    * change's `request`, as a failure it places itself, which its `handles`
-   * then claims: unless that change's sender has gone meanwhile.
+   * then claims: unless that change's sender has gone meanwhile, taking
+   * `place` with it.
    */
   showFailure(place: FailurePlace, message: string) {
-    if (this.making?.gone) return;
+    if (this.making?.goneWith?.(place)) return;
     this.failures.set([{ message, place }]);
   }
 
@@ -263,7 +282,7 @@ export class Changes {
    */
   clearFailuresFrom(sentFrom: (place: FailurePlace) => boolean) {
     this.failures.update((failures) => failures.filter((failure) => !sentFrom(failure.place)));
-    if (this.making && sentFrom(this.making.place)) this.making.gone = true;
+    if (this.making && sentFrom(this.making.place)) this.making.goneWith = sentFrom;
   }
 
   /**

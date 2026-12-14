@@ -42,21 +42,14 @@ import {
   COARSE_POINTER_QUERY,
   DRAG_START_DELAY,
   matching,
-  QUEUE_CHANGE_FAILED,
   queueStateChangeName,
   queueStateName,
 } from './drafts';
 import { PicksLeft } from './picks-left';
 import { QueueAddBump, QueueAddStatus, queueAddsFromNow } from './queue-add-status';
 import { DraftStore } from './draft-store';
-import {
-  ChangeFailure,
-  Changes,
-  ChangeStatus,
-  failurePlaces,
-  SendsChange,
-  type SentChange,
-} from '../changes';
+import { ChangeFailure, Changes, ChangeStatus, failurePlaces, SendsChange } from '../changes';
+import { queueChange, type QueueChange } from './draft-changes';
 import { QueueApi } from './queue-api';
 import {
   QUEUE_PICKING_HEADING,
@@ -410,7 +403,7 @@ export class QueuePane {
       {
         status: `${name} moved from position ${from + 1} to ${to + 1} in your queue`,
         // Put the card back, so focus can go back to its row menu button.
-        rollBack: () => this.store.showQueue({ ...this.queue(), cards: before }),
+        putBack: () => this.store.showQueue({ ...this.queue(), cards: before }),
       },
     );
   }
@@ -445,7 +438,7 @@ export class QueuePane {
       },
       {
         place: PLACES.header,
-        rollBack: () => this.store.showQueue({ ...this.queue(), stealBehavior: previous }),
+        putBack: () => this.store.showQueue({ ...this.queue(), stealBehavior: previous }),
       },
     );
   }
@@ -478,7 +471,7 @@ export class QueuePane {
       },
       {
         place: PLACES.header,
-        rollBack: () => this.store.showQueue({ ...this.queue(), queuePaused: !queuePaused }),
+        putBack: () => this.store.showQueue({ ...this.queue(), queuePaused: !queuePaused }),
         status: queueStateName(queuePaused),
         // The store catches up on this refusal itself.
         handles: (err) => {
@@ -522,31 +515,21 @@ export class QueuePane {
   }
 
   /**
-   * Makes the change `send` makes, which may show early what it does, and
-   * shows the queue it answers with, unless another change is in flight. If
-   * it fails, `rollBack` puts back what it showed early, the store re-reads
-   * the queue, and the failure shows at `place`. A refused change means the
-   * draft has moved on, e.g. a card was lost: the draft is caught up too, so
-   * the pick that moved it shows. Focus is kept as `Changes.make` keeps it,
-   * and a change made says `status`. A failure `handles` answers true for
-   * is left to it.
+   * Makes the change `send` makes, which may show early what it does, as
+   * `queueChange` sends it, unless another change is in flight: if it
+   * fails, `putBack` puts back what it showed early, and the failure shows
+   * at `place`. Focus is kept as `Changes.make` keeps it, and a change made
+   * says `status`. A failure `handles` answers true for is left to it.
    */
   private change(
     send: () => Observable<QueueView>,
     {
       place = PLACES.queue,
-      rollBack,
       ...options
-    }: Partial<Pick<SentChange, 'place'>> &
-      Pick<SentChange, 'handles' | 'keep' | 'status'> & { rollBack?: () => void } = {},
+    }: Partial<Pick<QueueChange, 'place'>> &
+      Pick<QueueChange, 'handles' | 'keep' | 'status' | 'putBack'> = {},
   ) {
-    return this.changes.make({
-      request: () => this.store.changeQueue(send(), { rollBack }),
-      place,
-      failure: QUEUE_CHANGE_FAILED,
-      reread: () => this.store.catchUp(),
-      ...options,
-    });
+    return this.changes.make(queueChange(this.store, { request: send, place, ...options }));
   }
 }
 

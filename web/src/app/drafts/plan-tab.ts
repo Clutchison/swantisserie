@@ -51,6 +51,7 @@ import {
   type FailurePlace,
 } from '../changes';
 import { DeckLockReminder } from './deck-lock-reminder';
+import { queueChange } from './draft-changes';
 import { DraftStore } from './draft-store';
 import { ExportButtons } from './export-buttons';
 import { PlanApi } from './plan-api';
@@ -573,22 +574,29 @@ export class PlanTab {
     const { basic, queuePlace, poolCardId } = card;
     const draftId = this.draftId();
     const stays = this.leaving(card, PLAN_BOARD_DISPLAY[planBoard].other);
-    const made = await this.changes.make({
-      request: () =>
-        queuePlace
-          ? this.store.changeQueue(this.queueApi.moveToBoard(draftId, poolCardId, planBoard))
-          : this.store.changePlan(
-              basic
-                ? this.planApi.moveBasic(draftId, basic, planBoard)
-                : this.planApi.move(draftId, poolCardId, planBoard),
-            ),
+    const move = {
       place,
       fallback: this.shownAt,
       failure: PLAN_CHANGE_FAILED,
-      reread: queuePlace ? () => this.store.catchUp() : undefined,
       keep: [this.moveKey(planBoard, after)],
       status: `${card.name} moved to the ${planBoard.toLowerCase()}`,
-    });
+    };
+    const made = await this.changes.make(
+      queuePlace
+        ? queueChange(this.store, {
+            request: () => this.queueApi.moveToBoard(draftId, poolCardId, planBoard),
+            ...move,
+          })
+        : {
+            request: () =>
+              this.store.changePlan(
+                basic
+                  ? this.planApi.moveBasic(draftId, basic, planBoard)
+                  : this.planApi.move(draftId, poolCardId, planBoard),
+              ),
+            ...move,
+          },
+    );
     if (!made) stays();
     return made;
   }

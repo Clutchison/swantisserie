@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatRules,
   MIN_TOURNAMENT_PLAYERS,
   tournamentResults,
   tournamentRoundCount,
@@ -97,6 +98,29 @@ describe('tournamentRoundCount', () => {
       expect(tournamentRoundCount(setup, 1)).toBe(0);
     },
   );
+});
+
+describe('formatRules', () => {
+  it('grants draws on Complete round in Swiss, and waits for completed tournament rounds', () => {
+    expect(formatRules('Swiss')).toEqual({
+      completeRoundGrants: 'GrantedDraws',
+      standingsAwaitCompletedRounds: true,
+    });
+  });
+
+  it('grants wins on Complete round in single elimination, which never has a draw, and waits for completed tournament rounds', () => {
+    expect(formatRules('SingleElimination')).toEqual({
+      completeRoundGrants: 'GrantedWins',
+      standingsAwaitCompletedRounds: true,
+    });
+  });
+
+  it('has no Complete round in round robin, whose standings count every result', () => {
+    expect(formatRules('RoundRobin')).toEqual({
+      completeRoundGrants: null,
+      standingsAwaitCompletedRounds: false,
+    });
+  });
 });
 
 describe('tournamentResults', () => {

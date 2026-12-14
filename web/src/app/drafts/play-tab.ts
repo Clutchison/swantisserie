@@ -38,7 +38,7 @@ import {
 import { COMPLETE_ROUND_HEADING, CompleteRoundDialog } from './complete-round-dialog';
 import { DeckLockReminder } from './deck-lock-reminder';
 import { DraftStore } from './draft-store';
-import { draftChange, type DraftChange } from './drafts';
+import { draftChange, type DraftChange } from './draft-changes';
 import { PlayerAvatar } from './player-avatar';
 import { TournamentApi } from './tournament-api';
 import { TournamentProgress } from './tournament-progress';

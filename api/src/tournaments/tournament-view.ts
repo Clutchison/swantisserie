@@ -2,7 +2,6 @@ import {
   type BracketRoundView,
   type MatchOutcomeView,
   type MatchView,
-  type TournamentFormat,
   type TournamentRefusal,
   type TournamentRoundView,
   type TournamentView,
@@ -10,6 +9,7 @@ import {
 import {
   agreedAdvancingPlayer,
   bracketRounds,
+  formatRules,
   placeIn,
   tournamentResults,
   type PlayedBracketMatch,
@@ -88,30 +88,6 @@ export const TOURNAMENT_VIEW = {
   },
 } satisfies Prisma.TournamentSelect;
 
-/**
- * What a format does that the web reads rather than decides by the
- * format: what Complete round grants, and whether the standings wait for
- * completed tournament rounds.
- */
-export const FORMAT_RULES: Record<
-  TournamentFormat,
-  Pick<TournamentView, 'completeRoundGrants' | 'standingsAwaitCompletedRounds'>
-> = {
-  RoundRobin: {
-    completeRoundGrants: null,
-    standingsAwaitCompletedRounds: false,
-  },
-  Swiss: {
-    completeRoundGrants: 'GrantedDraws',
-    standingsAwaitCompletedRounds: true,
-  },
-  // Single elimination never has a draw.
-  SingleElimination: {
-    completeRoundGrants: 'GrantedWins',
-    standingsAwaitCompletedRounds: true,
-  },
-};
-
 /** A tournament as its read selects it. */
 export type TournamentRow = Prisma.TournamentGetPayload<{
   select: typeof TOURNAMENT_VIEW;
@@ -184,7 +160,7 @@ export function toTournamentView(row: TournamentRow): TournamentView {
     },
     rounds,
     bracket,
-    ...FORMAT_RULES[row.format],
+    ...formatRules(row.format),
     reopenRound: offersReopenRound(row) ? reopenRoundOf(row) : null,
     standings: results.standings.map((standing) => ({
       ...standing,

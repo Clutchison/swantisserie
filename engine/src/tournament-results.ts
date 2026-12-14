@@ -53,6 +53,39 @@ export interface TournamentSoFar {
   lastCompletedRound: number;
 }
 
+/**
+ * What a format does that a reader reads rather than decides by the
+ * format: what Complete round grants each unreported match of the round
+ * (null in round robin, which completes the tournament instead), and
+ * whether the standings wait for completed tournament rounds, as
+ * `tournamentResults` counts them.
+ */
+export interface FormatRules {
+  completeRoundGrants: 'GrantedDraws' | 'GrantedWins' | null;
+  standingsAwaitCompletedRounds: boolean;
+}
+
+const FORMAT_RULES: Record<TournamentFormat, FormatRules> = {
+  RoundRobin: {
+    completeRoundGrants: null,
+    standingsAwaitCompletedRounds: false,
+  },
+  Swiss: {
+    completeRoundGrants: 'GrantedDraws',
+    standingsAwaitCompletedRounds: true,
+  },
+  // Single elimination never has a draw.
+  SingleElimination: {
+    completeRoundGrants: 'GrantedWins',
+    standingsAwaitCompletedRounds: true,
+  },
+};
+
+/** The rules of `format` that a reader reads rather than decides. */
+export function formatRules(format: TournamentFormat): FormatRules {
+  return FORMAT_RULES[format];
+}
+
 /** What a tournament's results are: its standings, best first, its tournament rounds and its trophy holders. */
 export interface TournamentResults {
   standings: Standing[];
@@ -62,8 +95,9 @@ export interface TournamentResults {
 
 /**
  * The results of the tournament `soFar`, set up with `setup`. In
- * registration it has no standings. Swiss and single elimination standings
- * count only completed tournament rounds, byes included; round robin's
+ * registration it has no standings. In a format whose standings await
+ * completed tournament rounds (`formatRules`), as Swiss and single
+ * elimination's do, they count only those, byes included; round robin's
  * count every result. Only a complete tournament has trophy holders: every
  * player who shares first in its standings.
  */

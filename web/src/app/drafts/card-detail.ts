@@ -26,6 +26,7 @@ import {
   SendsChange,
   type SentChange,
 } from '../changes';
+import { queueChange } from './draft-changes';
 import { PLAN_CHANGE_FAILED } from './drafts';
 import { DialogShell } from '../dialog-shell';
 import { CardImage } from './card-image';
@@ -365,19 +366,24 @@ export class CardDetail {
     failure: string,
     next: string,
   ): Promise<boolean> {
-    return this.sendAs(this.queueing, {
-      request: async () => {
-        this.queueDone.set(null);
-        const turnPick = this.turnPick();
-        await this.store.changeQueue(request());
-        if (this.turnPick() === turnPick) this.queueDone.set(done);
-      },
-      place: PLACES.queue,
-      clears: [PLACES.queue],
-      failure,
-      reread: () => this.store.catchUp(),
-      keep: [next],
-    });
+    let turnPick = this.turnPick();
+    return this.sendAs(
+      this.queueing,
+      queueChange(this.store, {
+        request: () => {
+          this.queueDone.set(null);
+          turnPick = this.turnPick();
+          return request();
+        },
+        settled: () => {
+          if (this.turnPick() === turnPick) this.queueDone.set(done);
+        },
+        place: PLACES.queue,
+        clears: [PLACES.queue],
+        failure,
+        keep: [next],
+      }),
+    );
   }
 
   /**

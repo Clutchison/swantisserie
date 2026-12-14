@@ -122,4 +122,20 @@ describe('queuePicksBeforeAnotherPlayerPicks', () => {
       ),
     ).toEqual([]);
   });
+
+  it('picks a queued copy of the first pick’s card second, as the copy rule leaves it', () => {
+    const copies = new Map([
+      ['shock-1', 'shock'],
+      ['shock-2', 'shock'],
+      ['bolt', 'bolt'],
+    ]);
+    expect(
+      queuePicksBeforeAnotherPlayerPicks(
+        { players: 2, picksPerPlayer: 2, doublePicks: 0, picked: ['bolt'] },
+        1,
+        onBoards(['shock-1', 'shock-2']),
+        copies,
+      ),
+    ).toEqual(['shock-1', 'shock-2']);
+  });
 });

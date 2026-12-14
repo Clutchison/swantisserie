@@ -114,7 +114,6 @@ export class PickImportService {
         // Stryker disable next-line ObjectLiteral: other drafts' picks change nothing in persistPickImportEffects, as their cards are in no plan and have no copies in this draft's pool; and an empty select returns every scalar field, `MADE_PICK`'s included.
         await tx.pick.findMany({ where: { draftId }, select: MADE_PICK }),
       );
-      await tx.queuedCard.deleteMany({ where: { player: { draftId } } });
       await draft.moveTo('Frozen');
     });
   }

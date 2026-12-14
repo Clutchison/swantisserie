@@ -1,3 +1,4 @@
+import type { DraftChangeRefusal } from 'contract';
 import {
   useDraftsApp,
   alicePlayer,
@@ -19,6 +20,7 @@ import {
   alertIn,
   powersAnswer,
   ORGANIZE_ONLY,
+  draft,
 } from './harness';
 import { disclosure, plainlyHeaded, toggleDisclosure } from './disclosure-harness';
 import { findSeatStrip, playersButton, playersPopover, playersSheet } from './seat-strip-harness';
@@ -128,6 +130,33 @@ describe('the Players panel', () => {
 
       expect(panel(page).open).toBe(true);
       expect(alertIn(page)).toBeNull();
+    });
+
+    it('still reads the draft again when a change sent before it moved above the tabs is refused', async () => {
+      powersAnswer(ORGANIZE_ONLY);
+      const { fixture, page } = await openDraft(completeSnapshot, { players: [bob] });
+      button(page, 'Randomize seats')!.click();
+      const randomize = await vi.waitFor(() =>
+        http.expectOne('/api/drafts/draft-1/seats/randomize'),
+      );
+
+      resizeTo('mobile');
+      await fixture.whenStable();
+      randomize.flush(
+        {
+          error: 'players-changed',
+          message: 'The players have changed.',
+        } satisfies DraftChangeRefusal,
+        { status: 409, statusText: 'Conflict' },
+      );
+      const reread = await vi.waitFor(() =>
+        http.expectOne({ url: '/api/drafts/draft-1', method: 'GET' }),
+      );
+      // Bob has left meanwhile.
+      reread.flush(draft({ players: [] }));
+      await fixture.whenStable();
+
+      expect(disclosure(page, 'Players · 0')).not.toBeNull();
     });
 
     it('stays in the Seat strip as the window narrows past the desktop, once the draft has started', async () => {

@@ -97,9 +97,9 @@ export async function persistPickEffects(
  * and the engine's `pickImportEffects` applies each pick to its queues in
  * turn. Only where each lands is persisted: on the plan board of the queued
  * copy it accounts for in its picker's queue, as the picks before it left
- * the queues, or on the mainboard. Nothing is taken out of queues, as the
- * import then empties every queue, so no imported pick has queued cards to
- * put back.
+ * the queues, or on the mainboard. Nothing is taken out of queues one by
+ * one: every queue in the draft is emptied instead, so no imported pick has
+ * queued cards to put back.
  */
 export async function persistPickImportEffects(
   tx: Transaction,
@@ -128,6 +128,7 @@ export async function persistPickImportEffects(
       board: landsOn,
     })),
   });
+  await tx.queuedCard.deleteMany({ where: { player: { draftId } } });
 }
 
 /**

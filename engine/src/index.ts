@@ -65,11 +65,13 @@ export type {
   TournamentMatch,
 } from './tournament.js';
 export {
+  formatRules,
   MIN_TOURNAMENT_PLAYERS,
   tournamentResults,
   tournamentRoundCount,
 } from './tournament-results.js';
 export type {
+  FormatRules,
   TournamentFormat,
   TournamentResults,
   TournamentSetup,

@@ -714,14 +714,14 @@ export class DraftStore implements TournamentViewer {
    * Sends a change to the signed-in player's queue and shows the queue it
    * answers with, unless the draft has moved on meanwhile (see
    * `showAnswer`). If it fails, the queue may have moved on unseen: first
-   * `rollBack` puts back what `showQueue` showed early, then the queue is
+   * `putBack` puts back what `showQueue` showed early, then the queue is
    * re-read, and the failure thrown for the caller to explain.
    */
   changeQueue(
     request: Observable<QueueView>,
-    { rollBack }: { rollBack?: () => void } = {},
+    { putBack }: { putBack?: () => void } = {},
   ): Promise<QueueView> {
-    return this.changeOwn(this.queueResource, request, rollBack);
+    return this.changeOwn(this.queueResource, request, putBack);
   }
 
   /** Shows the queue as a change about to be sent will leave it, or as it was if that change failed. */
@@ -762,12 +762,12 @@ export class DraftStore implements TournamentViewer {
 
   /**
    * Sends a change to the signed-in player's queue or plan, which `resource`
-   * reads, as `changeQueue` describes; `rollBack`, if any, runs first on failure.
+   * reads, as `changeQueue` describes; `putBack`, if any, runs first on failure.
    */
   private async changeOwn<T>(
     resource: HttpResourceRef<T | undefined>,
     request: Observable<T>,
-    rollBack?: () => void,
+    putBack?: () => void,
   ): Promise<T> {
     const sentFor = this.version();
     try {
@@ -775,7 +775,7 @@ export class DraftStore implements TournamentViewer {
       this.showAnswer(resource, answer, sentFor);
       return answer;
     } catch (err) {
-      rollBack?.();
+      putBack?.();
       resource.reload();
       throw err;
     }

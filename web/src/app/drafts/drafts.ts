@@ -10,9 +10,6 @@ import type {
   TurnState,
 } from 'contract';
 import { isTurnState } from 'engine';
-import type { Observable } from 'rxjs';
-import type { SentChange } from '../changes';
-import type { DraftStore } from './draft-store';
 
 /**
  * The media query of the draft page's desktop layout, where the tabs sit at
@@ -114,32 +111,6 @@ export function hasTurn(draft: DraftView): draft is Extract<DraftView, { state: 
 
 /** What a failed change to the players or seats says when the api gives no reason. */
 export const PLAYERS_CHANGE_FAILED = "Couldn't update the players. Try again in a moment.";
-
-/** A change to the draft, as `draftChange` takes it. */
-export type DraftChange = Omit<SentChange, 'request'> & {
-  /** The request that changes the draft, answering with the draft it made. */
-  request: () => Observable<DraftView>;
-  /** What else to wait for before the change counts as made, once the draft has answered. */
-  settled?: () => Promise<unknown>;
-};
-
-/**
- * A change to the draft for `Changes.make`, sent through `store`: the draft
- * it answers with is shown, and a refusal catches up the draft, as
- * `DraftStore.changeDraft` does, so it names no catch-up as its `reread`.
- */
-export function draftChange(
-  store: DraftStore,
-  { request, settled, ...change }: DraftChange,
-): SentChange {
-  return {
-    ...change,
-    request: async () => {
-      await store.changeDraft(request());
-      await settled?.();
-    },
-  };
-}
 
 /** What a failed change to the queue says when the api gives no reason. */
 export const QUEUE_CHANGE_FAILED = "Couldn't change your queue. Try again in a moment.";

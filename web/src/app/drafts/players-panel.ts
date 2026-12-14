@@ -22,7 +22,8 @@ import type {
 import { NgTemplateOutlet } from '@angular/common';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { LucideArrowDown, LucideArrowLeft, LucideArrowRight, LucideArrowUp } from '@lucide/angular';
-import { draftChange, hasTurn, PLAYERS_CHANGE_FAILED } from './drafts';
+import { draftChange } from './draft-changes';
+import { hasTurn, PLAYERS_CHANGE_FAILED } from './drafts';
 import { isDoubleTurnRound, turnWords } from './turns';
 import { DraftStore } from './draft-store';
 import {
