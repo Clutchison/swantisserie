@@ -6,16 +6,15 @@ import {
   inject,
   Injector,
   output,
-  signal,
 } from '@angular/core';
 import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
 import { isTurnState, MAX_PLAYERS, startProblem } from 'engine';
 import type { DraftView, PickView } from 'contract';
-import { firstValueFrom, type Observable } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { LucideChevronDown } from '@lucide/angular';
-import { hasTurn, isRefusal, PLAYERS_CHANGE_FAILED, sendDraftChange } from './drafts';
+import { draftChange, hasTurn, PLAYERS_CHANGE_FAILED, type DraftChange } from './drafts';
 import { pickAndRound } from './turns';
-import { Changes, FocusKey, SendsChange } from '../changes';
+import { ChangeFailure, Changes, failurePlaces, FocusKey, SendsChange } from '../changes';
 import { DraftStore } from './draft-store';
 import { liveRegionReady } from '../live-region';
 import { Questions } from '../question-dialog';
@@ -33,7 +32,15 @@ import { ANNOUNCEMENTS_HEADING, AnnouncementsDialog } from './announcements-dial
  */
 @Component({
   selector: 'app-draft-header',
-  imports: [CdkMenu, CdkMenuItem, CdkMenuTrigger, FocusKey, LucideChevronDown, SendsChange],
+  imports: [
+    ChangeFailure,
+    CdkMenu,
+    CdkMenuItem,
+    CdkMenuTrigger,
+    FocusKey,
+    LucideChevronDown,
+    SendsChange,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './draft-header.html',
   styleUrls: ['../page.scss', './drafts.scss', './draft-panels.scss', './draft-header.scss'],
@@ -144,16 +151,17 @@ export class DraftHeader {
   /** The organizer may cancel a draft in the lobby. */
   protected readonly offerCancel = computed(() => this.canOrganize() && this.inLobby());
 
-  protected readonly error = signal<string | null>(null);
-
-  /** Forgets the latest change's failure, as another change to the draft is being sent. */
-  clearError() {
-    this.error.set(null);
-  }
+  /**
+   * Where the header's failures show, after its actions. Its `Changes` is
+   * the draft page's, shared with the Players panel, so a change sent from
+   * either clears the other's failure.
+   */
+  protected readonly places = PLACES;
 
   /** Joins the draft; focus goes to Leave, which takes Join's place. */
   protected join() {
-    return this.send(this.http.post<DraftView>(`/api/drafts/${this.draft().id}/players`, null), {
+    return this.send({
+      request: () => this.http.post<DraftView>(`/api/drafts/${this.draft().id}/players`, null),
       failure: PLAYERS_CHANGE_FAILED,
       keep: ['leave'],
     });
@@ -161,14 +169,16 @@ export class DraftHeader {
 
   /** Leaves the draft; focus goes to Join, which takes Leave's place. */
   protected leave() {
-    return this.send(this.http.delete<DraftView>(`/api/drafts/${this.draft().id}/players/me`), {
+    return this.send({
+      request: () => this.http.delete<DraftView>(`/api/drafts/${this.draft().id}/players/me`),
       failure: PLAYERS_CHANGE_FAILED,
       keep: ['join'],
     });
   }
 
   protected start() {
-    return this.send(this.http.post<DraftView>(`/api/drafts/${this.draft().id}/start`, null), {
+    return this.send({
+      request: () => this.http.post<DraftView>(`/api/drafts/${this.draft().id}/start`, null),
       failure: "Couldn't start the draft. Try again in a moment.",
     });
   }
@@ -183,15 +193,17 @@ export class DraftHeader {
 
   /** Undoes `pick`, the latest; refused if the picks have moved on meanwhile. */
   protected undo(pick: PickView) {
-    return this.send(
-      this.http.delete<DraftView>(`/api/drafts/${this.draft().id}/picks/${pick.pick}`),
-      { failure: "Couldn't undo the pick. Try again in a moment." },
-    );
+    return this.send({
+      request: () =>
+        this.http.delete<DraftView>(`/api/drafts/${this.draft().id}/picks/${pick.pick}`),
+      failure: "Couldn't undo the pick. Try again in a moment.",
+    });
   }
 
   /** Freezes the draft; focus goes to Unfreeze draft, which takes Freeze draft's place. */
   protected freeze() {
-    return this.send(this.http.post<DraftView>(`/api/drafts/${this.draft().id}/freeze`, null), {
+    return this.send({
+      request: () => this.http.post<DraftView>(`/api/drafts/${this.draft().id}/freeze`, null),
       failure: "Couldn't freeze the draft. Try again in a moment.",
       keep: ['unfreeze'],
     });
@@ -199,7 +211,8 @@ export class DraftHeader {
 
   /** Unfreezes the draft; focus goes to Freeze draft, which takes Unfreeze draft's place. */
   protected unfreeze() {
-    return this.send(this.http.post<DraftView>(`/api/drafts/${this.draft().id}/unfreeze`, null), {
+    return this.send({
+      request: () => this.http.post<DraftView>(`/api/drafts/${this.draft().id}/unfreeze`, null),
       failure: "Couldn't unfreeze the draft. Try again in a moment.",
       keep: ['freeze'],
     });
@@ -211,17 +224,17 @@ export class DraftHeader {
    */
   protected close(more: HTMLElement) {
     more.focus();
-    return this.send(
-      async () => {
+    return this.send({
+      ask: () => {
         const draft = this.draft();
         // Only a drafting or frozen draft is offered this, and both have a turn:
-        // the guard never returns early, it only narrows the type to read `turn`.
-        // Stryker disable next-line ConditionalExpression: only a drafting or frozen draft is offered Close, and both have a turn, so the guard never returns early.
-        if (!hasTurn(draft)) return;
-        const { id, name, players, picksPerPlayer, turn } = draft;
+        // the guard never answers false, it only narrows the type to read `turn`.
+        // Stryker disable next-line ConditionalExpression: only a drafting or frozen draft is offered Close, and both have a turn, so the guard never answers false.
+        if (!hasTurn(draft)) return false;
+        const { name, players, picksPerPlayer, turn } = draft;
         const made = turn.pick - 1;
         const total = players.length * picksPerPlayer;
-        const goAhead = await this.questions.ask(
+        return this.questions.ask(
           {
             question: `Close ${name}?`,
             detail: `${made} of ${total} picks made. The picks stand as made, and the draft is read-only until it is reopened.`,
@@ -229,104 +242,76 @@ export class DraftHeader {
           },
           this.injector,
         );
-        return goAhead ? this.http.post<DraftView>(`/api/drafts/${id}/close`, null) : undefined;
       },
+      request: () => this.http.post<DraftView>(`/api/drafts/${this.draft().id}/close`, null),
+      failure: "Couldn't close the draft. Try again in a moment.",
       // Reopen draft takes the place of More, which a closed draft has no use for.
-      { failure: "Couldn't close the draft. Try again in a moment.", keep: ['reopen'] },
-    );
+      keep: ['reopen'],
+    });
   }
 
   /** Reopens the draft, once the organizer goes ahead. */
   protected reopen() {
-    return this.send(
-      async () => {
-        const { id, name } = this.draft();
-        const goAhead = await this.questions.ask(
+    return this.send({
+      ask: () =>
+        this.questions.ask(
           {
-            question: `Reopen ${name}?`,
+            question: `Reopen ${this.draft().name}?`,
             detail: 'The turn comes back, and queued picks are made straight away.',
             action: 'Reopen draft',
           },
           this.injector,
-        );
-        return goAhead ? this.http.post<DraftView>(`/api/drafts/${id}/reopen`, null) : undefined;
-      },
-      { failure: "Couldn't reopen the draft. Try again in a moment." },
-    );
+        ),
+      request: () => this.http.post<DraftView>(`/api/drafts/${this.draft().id}/reopen`, null),
+      failure: "Couldn't reopen the draft. Try again in a moment.",
+    });
   }
 
   /**
    * Cancels the draft, once the organizer goes ahead: it can't be undone.
-   * Chosen from the More menu, as `close` is.
+   * Chosen from the More menu, as `close` is. A refusal catches up with the
+   * draft, which has moved on.
    */
   protected cancel(more: HTMLElement) {
     more.focus();
-    return sendDraftChange(
-      this.changes,
-      async () => {
-        const { id, name } = this.draft();
-        const goAhead = await this.questions.ask(
+    return this.changes.make({
+      ask: () =>
+        this.questions.ask(
           {
-            question: `Cancel ${name}?`,
+            question: `Cancel ${this.draft().name}?`,
             detail: "This removes the draft for everyone and can't be undone.",
             action: 'Cancel draft',
             dismiss: 'Keep draft',
           },
           this.injector,
-        );
-        if (!goAhead) return;
-        return async () => {
-          try {
-            await firstValueFrom(this.http.delete<void>(`/api/drafts/${id}`));
-          } catch (err) {
-            // The draft has moved on: catch up with it.
-            if (isRefusal(err)) this.store.catchUp();
-            throw err;
-          }
-          this.cancelled.emit();
-        };
+        ),
+      request: async () => {
+        this.changeStarted.emit();
+        await firstValueFrom(this.http.delete<void>(`/api/drafts/${this.draft().id}`));
+        this.cancelled.emit();
       },
-      {
-        failure: "Couldn't cancel the draft. Try again in a moment.",
-        started: () => this.started(),
-        failed: (message) => this.error.set(message),
-        // Stays busy once cancelled: the page is leaving.
-        busyOnceMade: true,
-      },
-    );
+      place: PLACES.header,
+      failure: "Couldn't cancel the draft. Try again in a moment.",
+      reread: () => this.store.catchUp(),
+      // Stays busy once cancelled: the page is leaving.
+      busyOnceMade: true,
+    });
   }
 
   /**
-   * Sends a change to the draft, the request `request` makes (none if the
-   * organizer thinks better of it), and shows the draft it answers with, as
-   * `sendDraftChange` sends it; the store catches up with a draft that has
-   * moved on. Focus is kept as `Changes.send` keeps it.
+   * Sends `change` to the draft, as `draftChange` sends it, its failure
+   * showing after the header's actions.
    */
-  private send(
-    request: Observable<DraftView> | (() => Promise<Observable<DraftView> | undefined>),
-    { failure, keep }: { failure: string; keep?: string[] },
-  ) {
-    return sendDraftChange(
-      this.changes,
-      () => {
-        const send = (sending: Observable<DraftView>) => () => this.store.changeDraft(sending);
-        // A plain request is sent at once; one that asks first, once answered.
-        return typeof request === 'function'
-          ? request().then((sending) => sending && send(sending))
-          : send(request);
-      },
-      {
-        failure,
-        started: () => this.started(),
-        failed: (message) => this.error.set(message),
-        keep,
-      },
+  private send(change: Omit<DraftChange, 'place' | 'started'>) {
+    return this.changes.make(
+      draftChange(this.store, {
+        ...change,
+        place: PLACES.header,
+        started: () => this.changeStarted.emit(),
+      }),
     );
   }
-
-  /** A change is about to be sent: earlier failures no longer stand. */
-  private started() {
-    this.error.set(null);
-    this.changeStarted.emit();
-  }
 }
+
+/** The header's one failure place, after its actions. */
+const PLACES = failurePlaces('header');

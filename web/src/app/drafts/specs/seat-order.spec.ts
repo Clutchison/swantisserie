@@ -13,6 +13,12 @@ import {
   heading,
   playersPanel,
   text,
+  button,
+  http,
+  serverError,
+  alertIn,
+  powersAnswer,
+  ORGANIZE_ONLY,
 } from './harness';
 import { disclosure, plainlyHeaded, toggleDisclosure } from './disclosure-harness';
 import { findSeatStrip, playersButton, playersPopover, playersSheet } from './seat-strip-harness';
@@ -82,6 +88,46 @@ describe('the Players panel', () => {
       toggleDisclosure(page, 'Players · 1');
 
       expect(panel(page).open).toBe(false);
+    });
+
+    it('forgets its failure as it moves above the tabs once the window narrows past the desktop', async () => {
+      powersAnswer(ORGANIZE_ONLY);
+      const { fixture, page } = await openDraft(completeSnapshot, { players: [bob] });
+      button(page, 'Randomize seats')!.click();
+      (await vi.waitFor(() => http.expectOne('/api/drafts/draft-1/seats/randomize'))).flush(
+        null,
+        serverError,
+      );
+      await vi.waitFor(() =>
+        expect(alertIn(page)?.textContent).toContain("Couldn't update the players."),
+      );
+
+      resizeTo('mobile');
+      await fixture.whenStable();
+
+      expect(panel(page).open).toBe(true);
+      expect(alertIn(page)).toBeNull();
+    });
+
+    it('forgets the failure of a change that settles after it has moved above the tabs', async () => {
+      powersAnswer(ORGANIZE_ONLY);
+      const { fixture, page } = await openDraft(completeSnapshot, { players: [bob] });
+      button(page, 'Randomize seats')!.click();
+      const randomize = await vi.waitFor(() =>
+        http.expectOne('/api/drafts/draft-1/seats/randomize'),
+      );
+
+      resizeTo('mobile');
+      await fixture.whenStable();
+      randomize.flush(null, serverError);
+      // Settled once Randomize seats takes presses again.
+      await vi.waitFor(() =>
+        expect(button(page, 'Randomize seats')!.getAttribute('aria-disabled')).toBeNull(),
+      );
+      await fixture.whenStable();
+
+      expect(panel(page).open).toBe(true);
+      expect(alertIn(page)).toBeNull();
     });
 
     it('stays in the Seat strip as the window narrows past the desktop, once the draft has started', async () => {

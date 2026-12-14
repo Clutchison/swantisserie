@@ -25,7 +25,7 @@
         <app-picks-left />
       </div>
     </ng-template>
-    <app-draft-header (changeStarted)="clearErrors()" (cancelled)="leaveCancelled()">
+    <app-draft-header (changeStarted)="forgetRetryFailure()" (cancelled)="leaveCancelled()">
       <ng-container *ngTemplateOutlet="backLink" />
     </app-draft-header>
     <!-- The notes a player needs whichever tab is open, each in its own live
@@ -69,7 +69,7 @@
       <app-players-panel
         class="players-panel"
         [alwaysOpen]="playersAlwaysOpen()"
-        (changeStarted)="clearErrors()"
+        (changeStarted)="forgetRetryFailure()"
       />
     </ng-template>
     @if (showSeatStrip() && !desktop()) {

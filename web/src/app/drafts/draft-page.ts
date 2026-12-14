@@ -93,9 +93,6 @@ export class DraftPage {
   protected readonly store = inject(DraftStore);
   protected readonly setListText = setListText;
 
-  private readonly header = viewChild(DraftHeader);
-  /** The Players panel, above the tabs, beside them, or in the Seat strip's popover. */
-  private readonly playersPanel = viewChild(PlayersPanel);
   private readonly planTab = viewChild(PlanTab);
 
   protected readonly draft = this.store.draft.value;
@@ -281,12 +278,13 @@ export class DraftPage {
     return this.router.navigateByUrl('/', { state: { notice } });
   }
 
-  /** Forgets the failures of earlier changes to the draft, as another is being sent. */
-  protected clearErrors() {
-    // Stryker disable next-line OptionalChaining: changes are sent only once the draft has loaded, when the header and the Players panel are always rendered.
-    this.header()?.clearError();
-    // Stryker disable next-line OptionalChaining: as above.
-    this.playersPanel()?.clearError();
+  /**
+   * Forgets Retry's failure, as a change to the draft is being sent from
+   * the header or the Players panel. Only Retry's: theirs, which their
+   * shared `Changes` holds, each change they send clears as it is sent
+   * (`Changes.make`).
+   */
+  protected forgetRetryFailure() {
     this.retryFailed.set(false);
   }
 
@@ -294,7 +292,9 @@ export class DraftPage {
   protected retry() {
     return this.changes.send(async () => {
       this.retrying.set(true);
-      this.clearErrors();
+      // Retry sends no change through `Changes.make`, so it clears the header's and the Players panel's failures itself.
+      this.changes.clearFailure();
+      this.retryFailed.set(false);
       try {
         await this.store.retrySnapshot();
         return true;

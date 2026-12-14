@@ -52,6 +52,14 @@ export function failurePlace(key: string): FailurePlace {
 
 /** A change for `Changes.make` to send, and what to do should it fail. */
 export interface SentChange {
+  /**
+   * Asks the viewer whatever they must answer before the change is sent,
+   * such as a question dialog's, and answers whether they go ahead. Until
+   * they do, nothing is sent and no failure is cleared; should they think
+   * better of it, the change isn't made. Without it, the change is sent at
+   * once, as pressed.
+   */
+  ask?: () => boolean | Promise<boolean>;
   /** Sends the change: settles once it is made, or throws why it failed. */
   request: () => Promise<unknown>;
   /** Where its failure shows. */
@@ -128,6 +136,12 @@ export class Changes {
    * sets: null if focus wasn't here when it was sent.
    */
   private press: Press | null = null;
+  /**
+   * The change `make` has in flight, by the place it was sent from, and
+   * whether its sender has gone since (`clearFailuresFrom`), so its failure
+   * has nowhere to show.
+   */
+  private making: { readonly place: FailurePlace; gone: boolean } | null = null;
 
   /** A change is in flight: until it settles, the controls that send one ignore presses. */
   readonly changing = this.inFlight.asReadonly();
@@ -142,29 +156,48 @@ export class Changes {
 
   /**
    * Makes `change`, unless another is in flight, and answers whether it was
-   * made: whether its request settled. Sending it clears the failures it
-   * `clears`. Should it fail, the failure shows at its place, saying the
-   * api's refusal message, or else its `failure`; a refusal also reads
-   * again what `reread` names. Focus, `status` and `busyOnceMade` are as
+   * made: whether its request settled. It is sent only once the viewer goes
+   * ahead with what it `ask`s, if anything. Sending it clears the failures it
+   * `clears`. Should it fail, or asking throw, the failure shows at its
+   * place, saying the api's refusal message, or else its `failure`; a
+   * refusal also reads again what `reread` names. Focus, `status` and `busyOnceMade` are as
    * `send` keeps them.
    */
-  make({ request, place, clears, fallback, failure, reread, handles, ...options }: SentChange) {
+  make({
+    ask,
+    request,
+    place,
+    clears,
+    fallback,
+    failure,
+    reread,
+    handles,
+    ...options
+  }: SentChange) {
     return this.send(async () => {
-      this.failures.update((failures) =>
-        clears ? failures.filter((shown) => !clears.includes(shown.place)) : [],
-      );
+      const making = { place, gone: false };
+      this.making = making;
       try {
+        // Not awaited when it asks nothing, so the change is sent at once, as pressed.
+        if (ask && !(await ask())) return false;
+        this.failures.update((failures) =>
+          clears ? failures.filter((shown) => !clears.includes(shown.place)) : [],
+        );
         await request();
         return true;
       } catch (err) {
         if (handles?.(err)) return false;
-        const message = typeof failure === 'string' ? changeFailure(err, failure) : failure(err);
-        this.failures.update((failures) => [
-          ...failures.filter((shown) => shown.place !== place),
-          { message, place, fallback },
-        ]);
+        if (!making.gone) {
+          const message = typeof failure === 'string' ? changeFailure(err, failure) : failure(err);
+          this.failures.update((failures) => [
+            ...failures.filter((shown) => shown.place !== place),
+            { message, place, fallback },
+          ]);
+        }
         if (isRefusal(err)) await this.rereadAfter(reread, err);
         return false;
+      } finally {
+        this.making = null;
       }
     }, options);
   }
@@ -189,9 +222,12 @@ export class Changes {
 
   /**
    * Shows `message` at `place`, as the failure of a change sent elsewhere,
-   * such as from a dialog, in place of every failure showing.
+   * such as from a dialog, in place of every failure showing; or, from a
+   * change's `request`, as a failure it places itself, which its `handles`
+   * then claims: unless that change's sender has gone meanwhile.
    */
   showFailure(place: FailurePlace, message: string) {
+    if (this.making?.gone) return;
     this.failures.set([{ message, place }]);
   }
 
@@ -200,6 +236,18 @@ export class Changes {
     this.failures.update((failures) =>
       place === undefined ? [] : failures.filter((failure) => shownAt(failure) !== place),
     );
+  }
+
+  /**
+   * Clears the failures of changes sent from the places `sentFrom` picks,
+   * wherever they show now, and of one in flight from them should it fail:
+   * those of a component sharing this `Changes` that is going, as its
+   * places go with it. A refusal of that change still reads again what its
+   * `reread` names.
+   */
+  clearFailuresFrom(sentFrom: (place: FailurePlace) => boolean) {
+    this.failures.update((failures) => failures.filter((failure) => !sentFrom(failure.place)));
+    if (this.making && sentFrom(this.making.place)) this.making.gone = true;
   }
 
   /**
