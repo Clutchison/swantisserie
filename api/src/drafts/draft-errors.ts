@@ -131,8 +131,8 @@ export class NoDraftPowerError extends Error {
 
 /**
  * Thrown when someone who isn't playing in a draft asks to pick, for a queue
- * or plan, or to join, leave, drop from or change their ready in its
- * tournament.
+ * or plan, or to join, leave, drop from, be reinstated in or change their
+ * ready in its tournament.
  */
 export class NotAPlayerError extends Error {
   constructor(what: 'queues' | 'plans' | 'picks' | 'tournaments') {

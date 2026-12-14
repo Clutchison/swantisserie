@@ -127,11 +127,8 @@ export class TournamentProgressionService {
    * Drops the draft's player `userId` from its tournament: every unplayed
    * match of theirs becomes a forfeit by them, and their played matches
    * stand. Their deck stays locked. Throws as entryOf does if they aren't in
-   * the tournament: NotAPlayerError when someone who isn't one of the
-   * draft's players drops themselves, TournamentRefusedError (notJoined,
-   * worded for `actor`) otherwise. Throws TournamentRefusedError too if they
-   * are a bot, have dropped already (worded for `actor`), or the tournament
-   * isn't playing.
+   * the tournament or are a bot, and TournamentRefusedError if they have
+   * dropped already (worded for `actor`) or the tournament isn't playing.
    */
   async drop(
     draftId: string,
@@ -156,14 +153,12 @@ export class TournamentProgressionService {
   /**
    * Reinstates the draft's dropped player `userId`: their forfeits
    * become unreported matches again, except against an opponent who has
-   * dropped too, whose forfeit they become. Throws TournamentRefusedError if
-   * they haven't joined, are a bot or haven't dropped, the tournament isn't
-   * playing, or their drop has fed a later pairing, as reinstateRefusalOf
-   * decides, which the tournament read also asks: by default once a
-   * tournament round was paired without them. The joined and dropped
-   * refusals are worded for `actor` (see notJoined); an organizer who isn't
-   * one of the draft's players reinstating themselves gets NotAPlayerError,
-   * as entryOf decides.
+   * dropped too, whose forfeit they become. Throws as entryOf does if they
+   * aren't in the tournament or are a bot. Throws TournamentRefusedError if
+   * they haven't dropped (worded for `actor`), the tournament isn't playing,
+   * or their drop has fed a later pairing, as reinstateRefusalOf decides,
+   * which the tournament read also asks: by default once a tournament round
+   * was paired without them.
    */
   async reinstate(
     draftId: string,
