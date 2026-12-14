@@ -15,7 +15,7 @@ import {
 } from '@angular/core';
 import { MAX_FEEDBACK_LENGTH, type FeedbackRequest } from 'contract';
 import { firstValueFrom } from 'rxjs';
-import { Changes, ChangeStatus, SendsChange } from '../changes';
+import { ChangeFailure, Changes, ChangeStatus, failurePlaces, SendsChange } from '../changes';
 
 /** The id of the feedback dialog's heading, which names it. */
 export const FEEDBACK_HEADING = 'feedback-heading';
@@ -26,7 +26,7 @@ export const FEEDBACK_HEADING = 'feedback-heading';
  */
 @Component({
   selector: 'app-feedback-dialog',
-  imports: [ChangeStatus, SendsChange],
+  imports: [ChangeFailure, ChangeStatus, SendsChange],
   providers: [Changes],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './feedback-dialog.html',
@@ -47,8 +47,9 @@ export class FeedbackDialog {
   /** Its form's id, which Submit, outside the form in the action row, submits it by. */
   protected readonly formId = 'feedback-form';
   protected readonly message = signal('');
-  // Stryker disable next-line StringLiteral: the status is only compared with 'Sent' and 'Failed'.
-  protected readonly status = signal<'Writing' | 'Sent' | 'Failed'>('Writing');
+  protected readonly places = PLACES;
+  /** Whether the feedback was sent, so the dialog thanks the sender. */
+  protected readonly sent = signal(false);
   /** Submit is disabled only while there's nothing to send; while sending, it is busy, keeping focus. */
   protected readonly canSubmit = computed(() => !!this.message().trim());
 
@@ -69,10 +70,8 @@ export class FeedbackDialog {
 
   /** Sends the feedback: on failure focus is back on Submit, and on success Close takes it. */
   protected submit() {
-    return this.changes.send(async () => {
-      // A retry clears the last failure while it sends.
-      this.status.set('Writing');
-      try {
+    return this.changes.make({
+      request: async () => {
         await firstValueFrom(
           // Closing the dialog discards the feedback, even mid-send.
           this.http
@@ -82,12 +81,13 @@ export class FeedbackDialog {
             } satisfies FeedbackRequest)
             .pipe(takeUntilDestroyed(this.destroyRef)),
         );
-      } catch {
-        this.status.set('Failed');
-        return false;
-      }
-      this.status.set('Sent');
-      return true;
+        this.sent.set(true);
+      },
+      place: PLACES.form,
+      failure: "Couldn't send your feedback. Try again.",
     });
   }
 }
+
+/** The dialog's one failure place, in its form after the field. */
+const PLACES = failurePlaces('form');

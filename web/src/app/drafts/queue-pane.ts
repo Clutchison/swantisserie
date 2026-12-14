@@ -39,18 +39,17 @@ import { afterCardDetailsClose, CardDetailRequests, CardDetails } from './card-d
 import { CardName } from './card-name';
 import { CardPreviews } from './card-preview';
 import {
-  changeFailure,
   COARSE_POINTER_QUERY,
   DRAG_START_DELAY,
   matching,
-  QUEUE_CHANGE_FAILED,
   queueStateChangeName,
   queueStateName,
 } from './drafts';
 import { PicksLeft } from './picks-left';
 import { QueueAddBump, QueueAddStatus, queueAddsFromNow } from './queue-add-status';
 import { DraftStore } from './draft-store';
-import { Changes, ChangeStatus, SendsChange } from '../changes';
+import { ChangeFailure, Changes, ChangeStatus, failurePlaces, SendsChange } from '../changes';
+import { queueChange, type QueueChange } from './draft-changes';
 import { QueueApi } from './queue-api';
 import {
   QUEUE_PICKING_HEADING,
@@ -98,9 +97,10 @@ const STEAL_BEHAVIOR_HELP =
  * Where a failed change is explained, of two places: `header`, directly
  * under the header's controls and before the help, for the queue's
  * play/pause button, the steal behavior pill and the Set queue picking
- * dialog; or `queue`, under the queue, for a change from a row.
+ * dialog; or `queue`, under the queue, for a change from a row or the
+ * Queue notice. One clears the other.
  */
-type ErrorPlace = 'header' | 'queue';
+const PLACES = failurePlaces('header', 'queue');
 
 /** Tells each Queue pane's ids apart, should two ever be on the page. */
 let panes = 0;
@@ -122,6 +122,7 @@ let panes = 0;
     CdkMenu,
     CdkMenuItem,
     CdkMenuTrigger,
+    ChangeFailure,
     LoadingAnimation,
     LucideArrowLeftRight,
     LucideArrowRight,
@@ -186,8 +187,7 @@ export class QueuePane {
   /** Unless queue changes are offered, the queue can only be looked at. */
   protected readonly readOnly = computed(() => !this.store.offerQueue());
   protected readonly changing = this.changes.changing;
-  /** The latest change's failure, if it failed, and where it is explained; only one shows at a time. */
-  private readonly error = signal<{ message: string; place: ErrorPlace } | null>(null);
+  protected readonly places = PLACES;
 
   /** Whether the primary pointer is touch, which changes how rows drag: see the row menu in the template. */
   protected readonly coarsePointer = matching(COARSE_POINTER_QUERY);
@@ -403,7 +403,7 @@ export class QueuePane {
       {
         status: `${name} moved from position ${from + 1} to ${to + 1} in your queue`,
         // Put the card back, so focus can go back to its row menu button.
-        rollBack: () => this.store.showQueue({ ...this.queue(), cards: before }),
+        putBack: () => this.store.showQueue({ ...this.queue(), cards: before }),
       },
     );
   }
@@ -437,8 +437,8 @@ export class QueuePane {
         return this.queueApi.setStealBehavior(this.draftId(), stealBehavior);
       },
       {
-        place: 'header',
-        rollBack: () => this.store.showQueue({ ...this.queue(), stealBehavior: previous }),
+        place: PLACES.header,
+        putBack: () => this.store.showQueue({ ...this.queue(), stealBehavior: previous }),
       },
     );
   }
@@ -470,10 +470,11 @@ export class QueuePane {
           : this.queueApi.setQueuePicking(this.draftId(), []);
       },
       {
-        place: 'header',
-        rollBack: () => this.store.showQueue({ ...this.queue(), queuePaused: !queuePaused }),
+        place: PLACES.header,
+        putBack: () => this.store.showQueue({ ...this.queue(), queuePaused: !queuePaused }),
         status: queueStateName(queuePaused),
-        refused: (err) => {
+        // The store catches up on this refusal itself.
+        handles: (err) => {
           if (!this.store.caughtUpOnQueuePicks(err)) return false;
           this.confirmQueuePicking({ afterRefusal: true });
           return true;
@@ -499,9 +500,9 @@ export class QueuePane {
       })
       .closed.subscribe((result) => {
         if (result?.outcome === 'made') {
-          this.error.set(null);
+          this.changes.clearFailure();
         } else if (result?.outcome === 'failed') {
-          this.error.set({ message: result.message, place: 'header' });
+          this.changes.showFailure(PLACES.header, result.message);
         } else if (result?.outcome === 'none-to-pick') {
           void this.sendQueuePaused(false);
         }
@@ -513,46 +514,22 @@ export class QueuePane {
     return this.change(() => this.queueApi.dismissNotice(this.draftId()));
   }
 
-  /** The failure's message if it shows at `place`, else null. */
-  protected errorAt(place: ErrorPlace) {
-    const error = this.error();
-    return error?.place === place ? error.message : null;
-  }
-
   /**
-   * Sends the change `send` makes, which may show early what it does, and
-   * shows the queue it answers with, unless another change is in flight. A
-   * refused change means the queue has moved on, e.g. a card was lost: say
-   * why, at `place`, and roll back what it showed early; the store re-reads it. Focus
-   * is kept as `Changes.send` keeps it, and a change made says `status`. A
-   * failure `refused` answers true for is left to it, unsaid.
+   * Makes the change `send` makes, which may show early what it does, as
+   * `queueChange` sends it, unless another change is in flight: if it
+   * fails, `putBack` puts back what it showed early, and the failure shows
+   * at `place`. Focus is kept as `Changes.make` keeps it, and a change made
+   * says `status`. A failure `handles` answers true for is left to it.
    */
   private change(
     send: () => Observable<QueueView>,
     {
-      place = 'queue',
-      rollBack,
-      refused,
-      ...kept
-    }: {
-      place?: ErrorPlace;
-      rollBack?: () => void;
-      refused?: (err: unknown) => boolean;
-      keep?: string[];
-      status?: string;
-    } = {},
+      place = PLACES.queue,
+      ...options
+    }: Partial<Pick<QueueChange, 'place'>> &
+      Pick<QueueChange, 'handles' | 'keep' | 'status' | 'putBack'> = {},
   ) {
-    return this.changes.send(async () => {
-      this.error.set(null);
-      try {
-        await this.store.changeQueue(send(), { rollBack });
-        return true;
-      } catch (err) {
-        if (refused?.(err)) return false;
-        this.error.set({ message: changeFailure(err, QUEUE_CHANGE_FAILED), place });
-        return false;
-      }
-    }, kept);
+    return this.changes.make(queueChange(this.store, { request: send, place, ...options }));
   }
 }
 

@@ -479,6 +479,3 @@ export interface DecklistView extends PlanBoards {
 
 /** The fewest cards a joined human player's mainboard, picks plus basic lands, holds for the tournament to start. */
 export const MIN_MAINBOARD_CARDS = 40;
-
-/** The fewest joined players, bots included, a tournament needs to start. */
-export const MIN_TOURNAMENT_PLAYERS = 2;

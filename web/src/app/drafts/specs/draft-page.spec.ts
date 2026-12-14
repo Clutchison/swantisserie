@@ -183,6 +183,24 @@ describe('draft page', () => {
     await poll(fixture, { state: 'Complete', cards: 540, total: 540 });
   });
 
+  it('says the retry failed, not why it was refused, once the api refuses it', async () => {
+    const { fixture, page } = await openDraft(
+      { state: 'Failed', cards: 0, total: null, error: 'Scryfall could not be reached.' },
+      {},
+      { powers: ORGANIZE_ONLY },
+    );
+
+    button(page, 'Retry')!.click();
+    const refusal = 'The pool is complete and can’t be changed.';
+    (await vi.waitFor(() => http.expectOne('/api/drafts/draft-1/snapshot'))).flush(
+      { error: 'pool-frozen', message: refusal },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await vi.waitFor(() => expect(page.textContent).toContain(RETRY_FAILED));
+    await fixture.whenStable();
+    expect(page.textContent).not.toContain(refusal);
+  });
+
   it('offers retry only to a viewer who may organize', async () => {
     const { page } = await openDraft(
       { state: 'Failed', cards: 0, total: null, error: 'Scryfall could not be reached.' },

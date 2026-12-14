@@ -13,8 +13,12 @@ import {
   viewOn,
   button,
   http,
+  flushCatchUp,
+  flushQueue,
+  alertIn,
+  text,
 } from './harness';
-import { openDialog } from '../../specs-harness';
+import { draftClosed, openDialog, statusIn } from '../../specs-harness';
 import { useTallScreen, shivan, brightclimb } from './pool-tab-harness';
 import {
   bobsTurn,
@@ -26,6 +30,7 @@ import {
   openPlan,
   planBoards,
   detailOpener,
+  expectInItemOf,
   stacksOf,
   WIDE_STACKS_AREA,
 } from './plan-tab-harness';
@@ -168,6 +173,25 @@ describe('queued cards on the Deck tab', () => {
     expect(planBoards(plan)[1].lines).toEqual(['1 Shivan Dragon (queued first)']);
   });
 
+  it('says why a queued card’s move was refused inside its line, leaving it where it was, and re-reads the queue and the draft', async () => {
+    const { fixture, page } = await openDraft(completeSnapshot, drafting({ turn: bobsTurn }), {
+      cards,
+      plan: planOf({ mainboard: [planned(brightclimb)] }),
+      queue: queueOf({ cards: [queued(shivan)] }),
+    });
+    const plan = await openPlan(fixture, page);
+
+    button(plan, 'Move Shivan Dragon to the sideboard')!.click();
+    http.expectOne('/api/drafts/draft-1/queue/shivan-card/board').flush(...draftClosed);
+    await flushQueue(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp({ turn: bobsTurn });
+    await fixture.whenStable();
+
+    expect(text(alertIn(plan))).toBe('This draft is closed.');
+    expectInItemOf(plan, 'Move Shivan Dragon to the sideboard');
+    expect(planBoards(plan)[0].lines).toContain('1 Shivan Dragon (queued first)');
+  });
+
   it('shows a queued card the player moved to the other deck board in another window once this one gains focus', async () => {
     const { fixture, page } = await openDraft(completeSnapshot, drafting({ turn: bobsTurn }), {
       cards,
@@ -223,6 +247,29 @@ describe('queued cards on the Deck tab', () => {
 
       expect(planBoards(plan)[0].lines).toContain('1 Shivan Dragon (queued second)');
       expect(button(detail, 'Move to sideboard')).toBeDefined();
+    });
+
+    it('says in its Deck note why a queued card’s move was refused, and re-reads the queue and the draft', async () => {
+      const { fixture, page } = await openDraft(completeSnapshot, drafting({ turn: bobsTurn }), {
+        cards,
+        plan: planOf({ mainboard: [planned(brightclimb)] }),
+        queue: queueOf({ cards: [queued(shivan)] }),
+      });
+      const plan = await openPlan(fixture, page);
+      detailOpener(plan, 'Shivan Dragon')!.click();
+      await fixture.whenStable();
+      const detail = openDialog()!;
+
+      button(detail, 'Move to sideboard')!.click();
+      http.expectOne('/api/drafts/draft-1/queue/shivan-card/board').flush(...draftClosed);
+      await flushQueue(queueOf({ cards: [queued(shivan)] }));
+      await flushCatchUp({ turn: bobsTurn });
+      await fixture.whenStable();
+
+      expect(text(statusIn(detail, { name: 'Deck note' })!)).toBe('This draft is closed.');
+      expect(alertIn(plan)).toBeNull();
+      expect(openDialog()).toBe(detail);
+      expect(planBoards(plan)[0].lines).toContain('1 Shivan Dragon (queued first)');
     });
 
     it('removes a queued card from the queue, which takes it out of the deck and closes its Card detail', async () => {

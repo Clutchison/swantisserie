@@ -174,6 +174,29 @@ describe('cancel', () => {
     expect(router.url).toBe('/drafts/draft-1');
   });
 
+  it('keeps an earlier failure showing when the organizer thinks better of cancelling', async () => {
+    const { fixture, page } = await openDraft(completeSnapshot);
+    button(page, 'Randomize seats')!.click();
+    (await vi.waitFor(() => http.expectOne('/api/drafts/draft-1/seats/randomize'))).flush(
+      null,
+      serverError,
+    );
+    await fixture.whenStable();
+    await vi.waitFor(() =>
+      expect(alertIn(page)?.textContent).toContain("Couldn't update the players."),
+    );
+
+    chooseFromMore(page, 'Cancel draft');
+    const asking = await question('Cancel Red dragons?');
+    // Still showing while the question is asked: nothing has been sent yet.
+    expect(alertIn(page)?.textContent).toContain("Couldn't update the players.");
+    await answer(asking, 'Keep draft');
+    await fixture.whenStable();
+
+    expect(alertIn(page)?.textContent).toContain("Couldn't update the players.");
+    http.expectNone({ url: '/api/drafts/draft-1', method: 'DELETE' });
+  });
+
   it('sends everyone viewing to the draft list, with a notice, when it is cancelled', async () => {
     const { page } = await openDraft(completeSnapshot, {}, { user: { ...alice, id: 'bob' } });
 

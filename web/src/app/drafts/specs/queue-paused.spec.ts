@@ -30,6 +30,7 @@ import {
   items,
   pickOf,
   flushQueue,
+  flushCatchUp,
   nextUpStrip,
   queuePaneToggle,
   pickChangesQueue,
@@ -196,6 +197,7 @@ describe('queue play/pause button', () => {
     });
 
     reread.flush(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp();
     await fixture.whenStable();
     expect(accessibleName(queuePlayPauseButton(queue))).toBe('Set queue paused');
   });
@@ -210,6 +212,7 @@ describe('queue play/pause button', () => {
     queuePlayPauseButton(queue).click();
     http.expectOne('/api/drafts/draft-1/queue/paused').flush(...draftClosed);
     await flushQueue(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp();
     await vi.waitFor(() => expect(alertIn(queue)?.textContent).toContain('This draft is closed.'));
 
     expect(comesBefore(queuePlayPauseButton(queue), alertIn(queue)!)).toBe(true);
@@ -362,12 +365,38 @@ describe('setting a queue picking on the player’s own turn', () => {
     button(await question(asked), 'Set queue picking').click();
     http.expectOne('/api/drafts/draft-1/queue/paused').flush(...draftClosed);
     await flushQueue(queueOf({ cards: [queued(bolt)], queuePaused: true }));
+    await flushCatchUp(
+      { players: [bob, alicePlayer], turn: { pick: 2, round: 1, playerId: alicePlayer.id } },
+      [pickOf({ playerId: bob.id, poolCardId: shivan.id })],
+    );
     await vi.waitFor(() => expect(openDialog()).toBeNull());
     await fixture.whenStable();
 
     expect(alertIn(queue)?.textContent).toContain('This draft is closed.');
     expect(comesBefore(queuePlayPauseButton(queue), alertIn(queue)!)).toBe(true);
     expect(comesBefore(alertIn(queue)!, help)).toBe(true);
+  });
+
+  it('puts focus back on the play/pause button once a confirmed change fails and the dialog closes', async () => {
+    const { fixture, page } = await aliceAtTurnaround([bolt]);
+    const queue = queuePane(page);
+    const playPause = queuePlayPauseButton(queue);
+
+    playPause.focus();
+    playPause.click();
+    const confirm = button(await question(asked), 'Set queue picking');
+    confirm.focus();
+    confirm.click();
+    http.expectOne('/api/drafts/draft-1/queue/paused').flush(...draftClosed);
+    await flushQueue(queueOf({ cards: [queued(bolt)], queuePaused: true }));
+    await flushCatchUp(
+      { players: [bob, alicePlayer], turn: { pick: 2, round: 1, playerId: alicePlayer.id } },
+      [pickOf({ playerId: bob.id, poolCardId: shivan.id })],
+    );
+    await vi.waitFor(() => expect(openDialog()).toBeNull());
+    await fixture.whenStable();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(queuePlayPauseButton(queue)));
   });
 
   /** Each change whose failure the Queue pane shows, made and failed in `queue`, the Queue pane. */
@@ -392,6 +421,10 @@ describe('setting a queue picking on the player’s own turn', () => {
         queuePlayPauseButton(queue).click();
         button(await question(asked), 'Set queue picking').click();
         http.expectOne('/api/drafts/draft-1/queue/paused').flush(...draftClosed);
+        await flushCatchUp(
+          { players: [bob, alicePlayer], turn: { pick: 2, round: 1, playerId: alicePlayer.id } },
+          [pickOf({ playerId: bob.id, poolCardId: shivan.id })],
+        );
       },
     ],
     [
@@ -399,6 +432,10 @@ describe('setting a queue picking on the player’s own turn', () => {
       async (queue) => {
         button(queue, 'Steal behavior: Pause queue').click();
         http.expectOne('/api/drafts/draft-1/queue/steal-behavior').flush(...draftClosed);
+        await flushCatchUp(
+          { players: [bob, alicePlayer], turn: { pick: 2, round: 1, playerId: alicePlayer.id } },
+          [pickOf({ playerId: bob.id, poolCardId: shivan.id })],
+        );
       },
     ],
   ];

@@ -3,10 +3,10 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
   inject,
   input,
-  output,
   signal,
   untracked,
 } from '@angular/core';
@@ -22,22 +22,39 @@ import type {
 import { NgTemplateOutlet } from '@angular/common';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { LucideArrowDown, LucideArrowLeft, LucideArrowRight, LucideArrowUp } from '@lucide/angular';
-import { hasTurn, isRefusal, PLAYERS_CHANGE_FAILED, sendDraftChange } from './drafts';
+import { draftChange } from './draft-changes';
+import { hasTurn, PLAYERS_CHANGE_FAILED } from './drafts';
 import { isDoubleTurnRound, turnWords } from './turns';
 import { DraftStore } from './draft-store';
-import { Changes, ChangeStatus, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  Changes,
+  ChangeStatus,
+  failurePlace,
+  failurePlaces,
+  SendsChange,
+  type FailurePlace,
+} from '../changes';
 import { PlayerAvatar } from './player-avatar';
 
-/** A player's seat in the seat order, where a failure from that seat's buttons shows. */
-interface SeatPlace {
-  seat: string;
-}
-
 /**
- * Where a failed change shows while the panel is open: just after the
- * seating tools, or in a seat, by its player's id.
+ * Where a failed change shows: just after the seating tools, or in a seat
+ * (`seatPlace`), while the panel is open; after the panel while it is
+ * closed; and a file's problems, with the pick import's preview. Its
+ * `Changes` is the draft page's, shared with the header, whose place is
+ * `header`.
  */
-type ErrorPlace = 'tools' | SeatPlace;
+const PLACES = failurePlaces('tools', 'afterPanel', 'problems');
+
+/** The place in the seat of the player `playerId`, where a failure from that seat's buttons shows. */
+const seatPlace = (playerId: string) => failurePlace(`seat ${playerId}`);
+
+/** Whether `place` is one of the panel's own places, not the header's. */
+const isPanelPlace = (place: FailurePlace) =>
+  Object.values(PLACES).includes(place) || place.startsWith('seat ');
+
+/** What the pick import problems list says before the file's problems. */
+const FILE_REFUSED = "This file can't be imported:";
 
 /**
  * The Players panel: the players in seat order, at every state, and the
@@ -47,6 +64,7 @@ type ErrorPlace = 'tools' | SeatPlace;
 @Component({
   selector: 'app-players-panel',
   imports: [
+    ChangeFailure,
     ChangeStatus,
     LucideArrowDown,
     LucideArrowLeft,
@@ -73,8 +91,6 @@ export class PlayersPanel {
     return hasTurn(draft) ? draft.turn.playerId : null;
   });
   protected readonly canOrganize = this.store.canOrganize;
-  /** A change to the players or seats, or a pick import, is being sent: the page forgets earlier failures. */
-  readonly changeStarted = output<void>();
 
   protected readonly canAddBots = this.store.canAddBots;
   /** A full draft takes no more players: no one joins, and no bot is added. */
@@ -97,38 +113,25 @@ export class PlayersPanel {
   protected readonly playerCount = computed(() => this.draft().players.length);
   /** The start needs the pool's size, so waits for the snapshot. */
   protected readonly poolReady = computed(() => this.draft().snapshot.state === 'Complete');
-  /** The latest change's failure, with the place it came from, set when the change is sent. */
-  private readonly error = signal<{ message: string; place: ErrorPlace } | null>(null);
+  protected readonly places = PLACES;
+  protected readonly seatPlace = seatPlace;
   /**
-   * Where the failure shows while the panel is open: by its place, or just
-   * after the seating tools once its seat is no longer listed.
-   */
-  private readonly errorPlace = computed((): ErrorPlace | null => {
-    const place = this.error()?.place;
-    if (!place || place === 'tools') return place ?? null;
-    return this.draft().players.some((player) => player.id === place.seat) ? place : 'tools';
-  });
-
-  /** The failure to show at `place` inside the panel, while it is open; null if none shows there. */
-  protected errorAt(place: ErrorPlace) {
-    const error = this.error();
-    const shown = this.errorPlace();
-    if (!error || !shown || !this.open()) return null;
-    const here =
-      typeof place === 'string'
-        ? shown === place
-        : typeof shown === 'object' && shown.seat === place.seat;
-    return here ? error.message : null;
-  }
-  /**
-   * The failure to show after the panel, while it is closed: a change that
+   * Where a failure from `place` shows now: while the panel is open, by
+   * its place, or just after the seating tools once its seat is no longer
+   * listed; while it is closed, after the panel, as for a change that
    * settles once the draft has left the Lobby. Everything after the
    * disclosure's summary is hidden while it is closed, so it shows there to
    * still be announced.
    */
-  protected readonly errorAfterPanel = computed(() =>
-    this.open() ? null : (this.error()?.message ?? null),
-  );
+  private readonly shownAt = (place: FailurePlace): FailurePlace => {
+    if (!this.open()) return PLACES.afterPanel;
+    const listed =
+      place === PLACES.tools ||
+      this.draft().players.some((player) => seatPlace(player.id) === place);
+    return listed ? place : PLACES.tools;
+  };
+  /** What the pick import problems list says, while it shows: only after a file was refused. */
+  protected readonly fileRefused = computed(() => this.changes.failureAt(PLACES.problems));
 
   /**
    * What the latest file chosen for a pick import would do, with its text to
@@ -146,10 +149,19 @@ export class PlayersPanel {
     const doubleTurn = isDoubleTurnRound(this.store.draftSize(), next.round);
     return `${next.player}, ${turnWords(next, doubleTurn)}`;
   });
-  /** All that's wrong with the latest file chosen for a pick import. */
-  protected readonly pickImportProblems = signal<string[]>([]);
+  /** All that's wrong with the latest file refused for a pick import, as the api listed them. */
+  private readonly fileProblems = signal<string[]>([]);
+  /**
+   * The problems list: the refused file's problems while its failure shows,
+   * and none once that is cleared, as another change clears it.
+   */
+  protected readonly pickImportProblems = computed(() =>
+    this.fileRefused() === null ? [] : this.fileProblems(),
+  );
 
   constructor() {
+    // Its failures go with it, as its places do: the header's, sharing its `Changes`, stay.
+    inject(DestroyRef).onDestroy(() => this.changes.clearFailuresFrom(isPanelPlace));
     // The file's pairings may no longer hold once the draft changes.
     let shownVersion = untracked(this.draft).version;
     effect(() => {
@@ -161,16 +173,10 @@ export class PlayersPanel {
     });
   }
 
-  /** Forgets the latest change's failure, and any problems with a file, as another change to the draft is being sent. */
-  clearError() {
-    this.error.set(null);
-    this.pickImportProblems.set([]);
-  }
-
   protected randomizeSeats() {
     return this.changePlayers(
       this.http.post<DraftView>(`/api/drafts/${this.draft().id}/seats/randomize`, null),
-      'tools',
+      PLACES.tools,
     );
   }
 
@@ -178,7 +184,7 @@ export class PlayersPanel {
   protected addBot() {
     return this.changePlayers(
       this.http.post<DraftView>(`/api/drafts/${this.draft().id}/bots`, null),
-      'tools',
+      PLACES.tools,
     );
   }
 
@@ -191,7 +197,7 @@ export class PlayersPanel {
       this.http.delete<DraftView>(
         `/api/drafts/${this.draft().id}/bots/${encodeURIComponent(userId)}`,
       ),
-      { seat: userId },
+      seatPlace(userId),
       { keep: neighbours.map((bot) => `remove ${bot.id}`) },
     );
   }
@@ -210,7 +216,7 @@ export class PlayersPanel {
       this.http.put<DraftView>(`/api/drafts/${this.draft().id}/seats`, {
         playerIds,
       } satisfies SeatOrderRequest),
-      { seat: id },
+      seatPlace(id),
       {
         // A player moved to the last seat keeps focus on their Move earlier. One moved
         // to the first seat needs no key: the control after their Move earlier, which
@@ -226,106 +232,118 @@ export class PlayersPanel {
     if (!this.changes.changing()) input.click();
   }
 
-  /** Previews the pick import of the file chosen in `input`, which changes nothing. */
+  /**
+   * Previews the pick import of the file chosen in `input`, which changes
+   * nothing. A file the api can't import shows its problems, and one too
+   * large says so, by the seating tools.
+   */
   protected previewPickImport(input: HTMLInputElement) {
     // Stryker disable next-line OptionalChaining: `files` is null only on an input that isn't `type="file"`.
     const file = input.files?.[0];
     // Stryker disable next-line ConditionalExpression: the input is emptied after every preview, so `change` never fires with no file chosen.
     if (!file) return;
-    return this.changes.send(async () => {
-      this.error.set(null);
-      this.changeStarted.emit();
-      this.clearPickImport();
-      const failure = "Couldn't read the file. Try again in a moment.";
-      try {
-        const csv = await file.text();
-        const preview = await firstValueFrom(
-          this.http.post<PickImportPreview>(`/api/drafts/${this.draft().id}/pick-import/preview`, {
-            csv,
-          } satisfies PickImportPreviewRequest),
-        );
-        this.pickImportPreview.set({ ...preview, csv });
-      } catch (err) {
-        if (err instanceof HttpErrorResponse && err.status === 422) {
-          this.pickImportProblems.set(pickImportProblems(err));
-        } else if (err instanceof HttpErrorResponse && err.status === 413) {
-          // The API's own limit, or the body parser's, which doesn't say so as plainly.
-          this.error.set({
-            message: 'That file is too large to be a sheet of picks.',
-            place: 'tools',
-          });
-        } else {
-          this.showFailure(err, failure);
+    return this.changes.make({
+      request: async () => {
+        this.clearPickImport();
+        try {
+          const csv = await file.text();
+          const preview = await firstValueFrom(
+            this.http.post<PickImportPreview>(
+              `/api/drafts/${this.draft().id}/pick-import/preview`,
+              { csv } satisfies PickImportPreviewRequest,
+            ),
+          );
+          this.pickImportPreview.set({ ...preview, csv });
+        } catch (err) {
+          if (fileRefusal(err)) this.showFileProblems(err);
+          throw err;
+        } finally {
+          // So choosing the same file again, perhaps fixed, is a change.
+          input.value = '';
         }
-      } finally {
-        // So choosing the same file again, perhaps fixed, is a change.
-        input.value = '';
-      }
+      },
+      place: PLACES.tools,
+      fallback: this.shownAt,
+      failure: (err) =>
+        fileTooLarge(err)
+          ? 'That file is too large to be a sheet of picks.'
+          : "Couldn't read the file. Try again in a moment.",
+      reread: () => this.store.catchUp(),
+      handles: fileRefusal,
     });
   }
 
   /** Imports the previewed file, which the API checks again; the draft starts frozen. */
   protected confirmPickImport({ csv, seats }: PickImportPreview & { csv: string }) {
-    return this.changes.send(async () => {
-      this.error.set(null);
-      this.changeStarted.emit();
-      try {
-        this.store.apply(
-          await firstValueFrom(
-            this.http.post<DraftView>(`/api/drafts/${this.draft().id}/pick-import`, {
-              csv,
-              playerIds: seats.map((seat) => seat.playerId),
-            } satisfies PickImportRequest),
-          ),
-        );
-      } catch (err) {
-        if (err instanceof HttpErrorResponse && err.status === 422) {
-          this.clearPickImport();
-          this.pickImportProblems.set(pickImportProblems(err));
-        } else {
-          this.showFailure(err, "Couldn't import the picks. Try again in a moment.");
+    return this.changes.make({
+      request: async () => {
+        try {
+          this.store.apply(
+            await firstValueFrom(
+              this.http.post<DraftView>(`/api/drafts/${this.draft().id}/pick-import`, {
+                csv,
+                playerIds: seats.map((seat) => seat.playerId),
+              } satisfies PickImportRequest),
+            ),
+          );
+        } catch (err) {
+          if (fileRefusal(err)) {
+            this.clearPickImport();
+            this.showFileProblems(err);
+          }
+          throw err;
         }
-      }
+      },
+      place: PLACES.tools,
+      fallback: this.shownAt,
+      failure: "Couldn't import the picks. Try again in a moment.",
+      reread: () => this.store.catchUp(),
+      handles: fileRefusal,
     });
   }
 
+  /** Forgets the previewed file, and any problems with one. */
   private clearPickImport() {
     this.pickImportPreview.set(null);
-    this.pickImportProblems.set([]);
+    this.changes.clearFailure(PLACES.problems);
   }
 
-  private showFailure(err: unknown, failure: string) {
-    if (isRefusal(err)) {
-      // The draft's state no longer allows this: show why, and catch up with it.
-      // Stryker disable next-line OptionalChaining: the api's 409 always carries a refusal body.
-      this.error.set({ message: err.error?.message ?? failure, place: 'tools' });
-      this.store.catchUp();
-    } else {
-      this.error.set({ message: failure, place: 'tools' });
-    }
+  /** Lists all that's wrong with a refused file, in place of every failure showing. */
+  private showFileProblems(err: HttpErrorResponse) {
+    this.fileProblems.set(pickImportProblems(err));
+    this.changes.showFailure(PLACES.problems, FILE_REFUSED);
   }
 
   /**
-   * Sends a change to the draft and shows the draft it answers with, unless
-   * another change is in flight; a failure is shown at `place`, or the API's
-   * reason if it refused, and the store catches up with the draft.
-   * Focus is kept as `Changes.send` keeps it, and a change made says `status`.
+   * Sends a change to the players or seats, the request `request` makes, as
+   * `draftChange` sends it, its failure shown at `place`. Focus is kept as
+   * `Changes.make` keeps it, and a change made says `status`.
    */
   private changePlayers(
     request: Observable<DraftView>,
-    place: ErrorPlace,
+    place: FailurePlace,
     options: { keep?: string[]; status?: string } = {},
   ) {
-    return sendDraftChange(this.changes, () => () => this.store.changeDraft(request), {
-      failure: PLAYERS_CHANGE_FAILED,
-      started: () => {
-        this.clearError();
-        this.changeStarted.emit();
-      },
-      failed: (message) => this.error.set({ message, place }),
-      ...options,
-    });
+    return this.changes.make(
+      draftChange(this.store, {
+        request: () => request,
+        place,
+        fallback: this.shownAt,
+        failure: PLAYERS_CHANGE_FAILED,
+        ...options,
+      }),
+    );
   }
+}
+
+/** Whether the api refused a pick import's file: its 422, its only one on these routes. */
+function fileRefusal(err: unknown): err is HttpErrorResponse {
+  return err instanceof HttpErrorResponse && err.status === 422;
+}
+
+/** Whether a pick import's file was too large: the api's own limit, or the body parser's, which doesn't say so as plainly. */
+function fileTooLarge(err: unknown): boolean {
+  return err instanceof HttpErrorResponse && err.status === 413;
 }
 
 /** All that's wrong with a pick import's file, from the API's 422 saying so: its only 422 on these routes. */

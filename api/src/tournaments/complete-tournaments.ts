@@ -1,4 +1,8 @@
-import type { TournamentView } from 'contract';
+import {
+  tournamentResults,
+  type TournamentMatch,
+  type TournamentResults,
+} from 'engine';
 import type { DraftsSeen } from '../drafts/draft-access.js';
 import {
   POOL_SOURCE,
@@ -6,9 +10,14 @@ import {
   type PoolSourceWithCubeId,
 } from '../drafts/pool-source.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
-import { TOURNAMENT_VIEW, toTournamentView } from './tournament-view.js';
+import {
+  byUserId,
+  tournamentSoFar,
+  type TournamentSoFarRow,
+} from './tournament-so-far.js';
+import { completedAtOf, TOURNAMENT_VIEW } from './tournament-view.js';
 
-/** A complete tournament as the tournament read sees it, with its draft. */
+/** A complete tournament, with its draft and its trophy holders. */
 export interface CompleteTournament {
   draftId: string;
   draft: {
@@ -16,18 +25,24 @@ export interface CompleteTournament {
     /** Its pool source, a cube with its CubeCobra id, which the Trophy Hall groups by. */
     poolSource: PoolSourceWithCubeId;
   };
-  view: TournamentView;
+  /** When it completed, as an ISO date-time; null if it completed before completion times were kept. */
+  completedAt: string | null;
+  /** Its trophy holders' user ids, as the engine's tournamentResults works them out. */
+  trophyHolders: string[];
+  /** Its final standings, by user id, as the engine's tournamentResults works them out. */
+  standings: TournamentResults['standings'];
+  /** Its matches, byes left out, by user id. */
+  matches: TournamentMatch[];
   /** Whether any bot played in it, as every bot of its draft does. */
   botsPlayed: boolean;
 }
 
 /**
  * The complete tournament of every draft the viewer sees (`seen`), in the
- * order they started, as the tournament read sees it, with its draft's name
- * and pool source. Its trophy holders are computed on each read from its
- * standings, the one place the trophy is decided, so the Play tab, the
- * Trophy Hall, My stats, the draft list and the ended announcement can't
- * disagree.
+ * order they started, with its draft's name and pool source. Its trophy
+ * holders are computed on each read by the engine's tournamentResults, the
+ * one place the trophy is decided, so the Play tab, the Trophy Hall, My
+ * stats, the draft list and the ended announcement can't disagree.
  */
 export async function readCompleteTournaments(
   prisma: PrismaService,
@@ -48,9 +63,17 @@ export async function readCompleteTournaments(
       name: row.draft.name,
       poolSource: toPoolSourceWithCubeId(row.draft),
     },
-    view: toTournamentView(row),
+    completedAt: completedAtOf(row),
+    ...completeResults(row),
     botsPlayed: row.entries.some((entry) => entry.player.user.isBot),
   }));
+}
+
+/** The complete tournament `row`'s final standings, matches and trophy holders, by user id. */
+function completeResults(row: TournamentSoFarRow) {
+  const soFar = tournamentSoFar(row, byUserId);
+  const { standings, trophyHolders } = tournamentResults(row, soFar);
+  return { standings, matches: [...soFar.matches], trophyHolders };
 }
 
 /**
@@ -77,7 +100,5 @@ function newestFirst(
 ): CompleteTournament[] {
   return [...tournaments]
     .reverse()
-    .sort((a, b) =>
-      (b.view.completedAt ?? '').localeCompare(a.view.completedAt ?? ''),
-    );
+    .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
 }

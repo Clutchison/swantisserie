@@ -22,7 +22,7 @@ import {
   listedMatches,
   refuseReportedSince,
 } from './tournament-matches.js';
-import { toOutcome } from './tournament-view.js';
+import { toOutcome } from './tournament-so-far.js';
 
 /**
  * Single elimination's round steps: Start seeds the bracket; Complete round

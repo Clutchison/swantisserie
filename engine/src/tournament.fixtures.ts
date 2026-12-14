@@ -9,6 +9,7 @@ import {
   type Standing,
   type TournamentMatch,
 } from './tournament.js';
+import type { SingleEliminationMatch } from './single-elimination.js';
 
 /** A complete tournament, whose standings count every tournament round. */
 export const COMPLETE_TOURNAMENT: CompletedRounds = {
@@ -21,12 +22,25 @@ export function completedThrough(lastCompletedRound: number): CompletedRounds {
   return { lastCompletedRound, complete: false };
 }
 
-/** `matches`, each paired in tournament round `round`. */
+/**
+ * `matches`, each paired in tournament round `round`, with
+ * `nextRoundPlayers`, when given, paired in the tournament round after it.
+ */
 export function inRound<M extends TournamentMatch>(
   round: number,
-  ...matches: M[]
-): RoundMatch<M>[] {
-  return matches.map((match) => ({ ...match, round }));
+  matches: M[],
+  nextRoundPlayers?: string[],
+): RoundMatch<M & Pick<SingleEliminationMatch, 'nextRoundPlayers'>>[] {
+  return matches.map((match) => ({
+    ...match,
+    round,
+    ...(nextRoundPlayers && { nextRoundPlayers }),
+  }));
+}
+
+/** Seed order s1, s2, … sN: each player is named after their seed. */
+export function seeds(count: number): string[] {
+  return Array.from({ length: count }, (_, i) => `s${i + 1}`);
 }
 
 /**
@@ -38,7 +52,7 @@ export function oneCompleteRound<M extends TournamentMatch>(
   matches: M[],
   byes: string[] = [],
 ): [RoundMatch<M>[], RoundBye[], CompletedRounds] {
-  return [inRound(1, ...matches), roundByes(1, byes), COMPLETE_TOURNAMENT];
+  return [inRound(1, matches), roundByes(1, byes), COMPLETE_TOURNAMENT];
 }
 
 /** A match `a` and `b` played to the game score `games`, `a`'s games first. */

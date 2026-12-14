@@ -35,7 +35,7 @@ export class TournamentBadges {
       readCompleteTournaments(this.prisma, seen),
     ]);
     const trophyHolders = new Map(
-      complete.map(({ draftId, view }) => [draftId, view.trophyHolders]),
+      complete.map(({ draftId, trophyHolders }) => [draftId, trophyHolders]),
     );
     return new Map(
       tournaments.map((row) => {

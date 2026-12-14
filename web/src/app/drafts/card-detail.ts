@@ -18,12 +18,20 @@ import {
 } from '@angular/core';
 import type { PlanBoard, PoolCardView, QueueView } from 'contract';
 import { forkJoin, type Observable, take } from 'rxjs';
-import { Changes, ChangeStatus, FocusKey, SendsChange } from '../changes';
+import {
+  Changes,
+  ChangeStatus,
+  failurePlaces,
+  FocusKey,
+  SendsChange,
+  type SentChange,
+} from '../changes';
+import { queueChange } from './draft-changes';
+import { PLAN_CHANGE_FAILED } from './drafts';
 import { DialogShell } from '../dialog-shell';
 import { CardImage } from './card-image';
 import { CardImageSource, type ImageVersion } from './card-image-source';
 import { LARGE_IMAGE, NORMAL_IMAGE } from './card-sizes';
-import { changeFailure, isRefusal } from './drafts';
 import { isHorizontal } from './horizontal-card';
 import { DraftStore } from './draft-store';
 import { OTHER_PLAN_BOARD } from './plan-boards';
@@ -256,23 +264,33 @@ export class CardDetail {
   protected readonly face = signal(0);
   /** Whether the face shown is a horizontal card's, shown sideways. */
   protected readonly sideways = computed(() => isHorizontal(this.card(), this.face()));
-  protected readonly pickError = signal<string | null>(null);
-  /** What came of adding the card to the queue, or removing it. */
-  protected readonly queueNote = signal<string | null>(null);
+  /** Why the latest pick failed, if it did. */
+  protected readonly pickError = computed(() => this.changes.failureAt(PLACES.pick));
+  /** That adding the card to the queue, or removing it, was made, until the turn moves on or the next queue change. */
+  private readonly queueDone = signal<string | null>(null);
+  /** What came of adding the card to the queue, or removing it: why it failed, or that it was made. */
+  protected readonly queueNote = computed(
+    () => this.changes.failureAt(PLACES.queue) ?? this.queueDone(),
+  );
   /** What came of moving the card to the other plan board, if it failed. */
-  protected readonly planNote = signal<string | null>(null);
+  protected readonly planNote = computed(() => this.changes.failureAt(PLACES.plan));
 
   constructor() {
     // Only this note: a refusal must outlast the turn change its re-read reveals...
     effect(() => {
       this.turnPick();
       untracked(() => {
-        if (this.queueNote() === ADDED_TO_QUEUE) this.queueNote.set(null);
+        if (this.queueDone() === ADDED_TO_QUEUE) this.queueDone.set(null);
       });
     });
     // ...until the player's own turn has passed, when it no longer holds.
     effect(() => {
-      if (!this.yourTurn()) untracked(() => this.queueNote.set(null));
+      if (!this.yourTurn()) {
+        untracked(() => {
+          this.queueDone.set(null);
+          this.changes.clearFailure(PLACES.queue);
+        });
+      }
     });
   }
 
@@ -288,17 +306,19 @@ export class CardDetail {
     this.images.failed(card, version, face);
   }
 
-  /** Picks the card, unless a pick is on its way. */
+  /**
+   * Picks the card, unless a pick is on its way. A refusal says why, e.g.
+   * another pick was made; the store catches up with it.
+   */
   protected async pick() {
-    await this.sendAs(this.picking, async () => {
-      this.pickError.set(null);
-      try {
+    await this.sendAs(this.picking, {
+      request: async () => {
         await this.store.pick(this.card().id);
         if (this.closesOnPick()) this.close('picked');
-      } catch (err) {
-        // A refusal says why, e.g. another pick was made; the store catches up with it.
-        this.pickError.set(changeFailure(err, PICK_FAILED));
-      }
+      },
+      place: PLACES.pick,
+      clears: [PLACES.pick],
+      failure: PICK_FAILED,
     });
   }
 
@@ -346,22 +366,23 @@ export class CardDetail {
     failure: string,
     next: string,
   ): Promise<boolean> {
+    let turnPick = this.turnPick();
     return this.sendAs(
       this.queueing,
-      async () => {
-        this.queueNote.set(null);
-        const turnPick = this.turnPick();
-        try {
-          await this.store.changeQueue(request());
-          if (this.turnPick() === turnPick) this.queueNote.set(done);
-          return true;
-        } catch (err) {
-          this.queueNote.set(changeFailure(err, failure));
-          if (isRefusal(err)) this.store.catchUp();
-          return false;
-        }
-      },
-      next,
+      queueChange(this.store, {
+        request: () => {
+          this.queueDone.set(null);
+          turnPick = this.turnPick();
+          return request();
+        },
+        settled: () => {
+          if (this.turnPick() === turnPick) this.queueDone.set(done);
+        },
+        place: PLACES.queue,
+        clears: [PLACES.queue],
+        failure,
+        keep: [next],
+      }),
     );
   }
 
@@ -373,42 +394,38 @@ export class CardDetail {
    */
   protected async sendMove(move: MoveToPlanBoard, planBoard: PlanBoard) {
     if (this.moveWaits()) return;
-    await this.sendAs(
-      this.planning,
-      async () => {
-        this.planNote.set(null);
+    await this.sendAs(this.planning, {
+      request: async () => {
         const failure = await move(planBoard);
-        this.planNote.set(failure);
-        return failure === null;
+        if (failure !== null) throw new HostFailure(failure);
       },
-      KEYS.move(OTHER_PLAN_BOARD[planBoard].otherName),
-    );
+      place: PLACES.plan,
+      clears: [PLACES.plan],
+      // The host words its own failures.
+      failure: (err) => (err instanceof HostFailure ? err.message : PLAN_CHANGE_FAILED),
+      keep: [KEYS.move(OTHER_PLAN_BOARD[planBoard].otherName)],
+    });
   }
 
   /**
-   * Sends `work` through this Card detail's `Changes`, with `kind` set
+   * Makes `change` through this Card detail's `Changes`, with `kind` set
    * while it is on its way, so every Card detail's buttons of that kind are
    * busy. Sends nothing while a change of that kind is on its way already,
-   * from this Card detail or another. Once made, focus goes to the button
-   * keyed `next`, if the pressed one has gone. Settles on whether it was made.
+   * from this Card detail or another. Settles on whether it was made.
    */
-  private async sendAs(
-    kind: WritableSignal<boolean>,
-    work: () => Promise<boolean | void>,
-    next?: string,
-  ): Promise<boolean> {
+  private async sendAs(kind: WritableSignal<boolean>, change: SentChange): Promise<boolean> {
     if (kind()) return false;
-    return this.changes.send(
-      async () => {
+    return this.changes.make({
+      ...change,
+      request: async () => {
         kind.set(true);
         try {
-          return await work();
+          await change.request();
         } finally {
           kind.set(false);
         }
       },
-      { keep: next === undefined ? [] : [next] },
-    );
+    });
   }
 
   /** Closes it, unless it has closed already, as before a pick it sent was answered. */
@@ -426,6 +443,14 @@ export class CardDetail {
 }
 
 const PICK_FAILED = "Couldn't make the pick. Try again in a moment.";
+/**
+ * Where a Card detail's failures show: its pick note, its Queue note and its
+ * Deck note. Each is cleared only by a change of its own kind.
+ */
+const PLACES = failurePlaces('pick', 'queue', 'plan');
+
+/** A failure the host has already worded, as a move's. */
+class HostFailure extends Error {}
 /**
  * The focus keys of a Card detail's buttons that send a change. Add to
  * queue and Remove from queue take each other's place once their change is

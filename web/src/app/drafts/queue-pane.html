@@ -96,9 +96,7 @@
         }
       }
     </div>
-    @if (errorAt('header'); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="places.header"></p>
     @if (offerHelp()) {
       <p class="detail help" [id]="helpId" [hidden]="!helpOpen()">
         @if (draftState() === 'Closed') {
@@ -293,9 +291,7 @@
           </li>
         }
       </ol>
-      @if (errorAt('queue'); as message) {
-        <p class="error" role="alert">{{ message }}</p>
-      }
+      <p *appChangeFailure="places.queue"></p>
     }
   </div>
 </section>

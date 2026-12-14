@@ -1,4 +1,4 @@
-import { HttpClient, HttpErrorResponse, httpResource } from '@angular/common/http';
+import { HttpClient, httpResource } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -28,7 +28,7 @@ import {
 } from 'contract';
 import { doublePicksProblem, doublePicksRule, MIN_DOUBLE_PICKS, startingDoublePicks } from 'engine';
 import { firstValueFrom } from 'rxjs';
-import { Changes, ChangeStatus, SendsChange } from '../changes';
+import { Changes, ChangeStatus, failurePlaces, hasApiMessage, SendsChange } from '../changes';
 import type { DraftProblem } from './drafts';
 import { SetListPicker } from './set-list-picker';
 import { ViewerDrafts } from './viewer-drafts';
@@ -128,7 +128,17 @@ export class CreateDraftPage {
   protected readonly webhooksFailed = computed(() => !!this.webhookResource.error());
   /** Create draft is sending, while the api checks the pool. */
   protected readonly saving = this.changes.changing;
-  protected readonly problem = signal<DraftProblem | null>(null);
+  /** Why the latest Create draft failed, with the cards or warnings the api named. */
+  private readonly lastProblem = signal<DraftProblem | null>(null);
+  /**
+   * Why creating the draft failed, while its failure shows: the module's
+   * message, with the card lists or warnings the api named.
+   */
+  protected readonly problem = computed((): DraftProblem | null => {
+    const message = this.changes.failureAt(PLACES.problem);
+    const problem = this.lastProblem();
+    return message === null || problem === null ? null : { ...problem, message };
+  });
 
   constructor() {
     // Most drafts post to the usual channel, so start on the first that isn't gone.
@@ -175,9 +185,8 @@ export class CreateDraftPage {
   protected create() {
     // Refused inline already, where the field says why.
     if (this.doublePicksProblem()) return;
-    return this.changes.send(async () => {
-      this.problem.set(null);
-      try {
+    return this.changes.make({
+      request: async () => {
         // The API checks the pool with Scryfall, and a cube with CubeCobra too,
         // which can take a moment.
         const draft = await firstValueFrom(
@@ -186,14 +195,20 @@ export class CreateDraftPage {
         // Not pushed to the organizer, who isn't a player yet: the draft list lists it from this.
         this.viewerDrafts.created(draft);
         await this.router.navigate(['/drafts', draft.id]);
-        return true;
-      } catch (err) {
-        this.problem.set(problemFrom(err));
-        return false;
-      }
+      },
+      place: PLACES.problem,
+      // Kept whole, for the card lists or warnings the page shows with its message.
+      failure: (err) => {
+        const problem = problemFrom(err);
+        this.lastProblem.set(problem);
+        return problem.message;
+      },
     });
   }
 }
+
+/** Create draft's one failure place, which its own markup shows, before the actions. */
+const PLACES = failurePlaces('problem');
 
 /** The chosen pool source as the API takes it, leaving out what was typed for the others. */
 function poolSourceRequest(kind: PoolSourceKind, fields: PoolSourceFields): NewPoolSourceRequest {
@@ -208,7 +223,7 @@ function poolSourceRequest(kind: PoolSourceKind, fields: PoolSourceFields): NewP
 }
 
 function problemFrom(err: unknown): DraftProblem {
-  if (err instanceof HttpErrorResponse && typeof err.error?.message === 'string') {
+  if (hasApiMessage(err)) {
     return err.error as DraftCreationProblem;
   }
   // Stryker disable next-line StringLiteral: the template branches only on `not-on-platform`, `unidentified-cards` and `query-rejected`, and shows the message alone otherwise.

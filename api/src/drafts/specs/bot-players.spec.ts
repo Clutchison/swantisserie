@@ -31,6 +31,7 @@ import {
   undo,
   poolCardIds,
   copyIds,
+  queueInLobby,
   failNextPublish,
   failedPushes,
 } from './harness.js';
@@ -338,6 +339,28 @@ describe('bot players', () => {
       'Burst Lightning',
       'Fireblast',
     ]);
+  });
+
+  it('keeps its queued cards through a cascade that stops at its turn, and its own pick of one takes it out of its queue', async () => {
+    const { id, botIds } = await draftWithBots(1, 2);
+    const ids = await poolCardIds(id);
+    // Bots can't queue, so the cards are queued for the bot directly.
+    await queueInLobby(id, { id: botIds[0] }, ids.Fireblast, ids.Firebolt);
+    await queueInLobby(id, alice, ids.Shock);
+    // Of the cards left, by name, the third: Firebolt, then Lava Spike.
+    vi.spyOn(Math, 'random').mockReturnValue(2.5 / 7);
+
+    await start(id).expect(200);
+
+    await atPick(id, 4);
+    expect(await pickedNames(id)).toEqual(['Shock', 'Firebolt', 'Lava Spike']);
+    const prisma = app.get(PrismaService);
+    expect(
+      await prisma.queuedCard.findMany({
+        where: { player: { draftId: id, userId: botIds[0] } },
+        select: { poolCardId: true },
+      }),
+    ).toEqual([{ poolCardId: ids.Fireblast }]);
   });
 
   it('picks after a restart that left it its turn', async () => {

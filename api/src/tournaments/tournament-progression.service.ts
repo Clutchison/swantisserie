@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { CompleteRoundRequest } from 'contract';
-import { roundCompletion } from 'engine';
+import { roundCompletion, tournamentRoundCount } from 'engine';
 import type { DraftEvent } from '../drafts/draft-events.js';
 import type { Transaction } from '../drafts/draft-shapes.js';
 import { REINSTATE_VIEW, reinstateRefusalOf } from './reinstate-steps.js';
@@ -17,7 +17,7 @@ import {
   TournamentRefusedError,
 } from './tournament-errors.js';
 import { entryOf, TournamentLock } from './tournament-lock.js';
-import { roundCount, TOURNAMENT_VIEW } from './tournament-view.js';
+import { TOURNAMENT_VIEW } from './tournament-view.js';
 
 /**
  * A playing tournament moving on: completing it or its tournament rounds,
@@ -96,7 +96,7 @@ export class TournamentProgressionService {
       const joined = await tx.tournamentEntry.count({
         where: { tournamentId: tournament.id },
       });
-      const roundTotal = roundCount(tournament, joined);
+      const roundTotal = tournamentRoundCount(tournament, joined);
       const finalRound = round >= roundTotal;
       await steps.decide(tx, {
         tournamentId: tournament.id,

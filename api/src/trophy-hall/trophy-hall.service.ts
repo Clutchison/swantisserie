@@ -62,7 +62,7 @@ export class TrophyHallService {
         const decklists = kept.get(tournament.draftId) ?? new Map();
         return {
           poolSource: groupedPoolSource(tournament.draft.poolSource),
-          trophyHolders: tournament.view.trophyHolders,
+          trophyHolders: tournament.trophyHolders,
           decklistsKept: [...decklists.keys()],
           complete: tournament,
           decklists,
@@ -112,7 +112,7 @@ export class TrophyHallService {
             trophies,
             draftId: tournament.complete.draftId,
             draftName: tournament.complete.draft.name,
-            completedAt: tournament.complete.view.completedAt,
+            completedAt: tournament.complete.completedAt,
             decklist: {
               playerId,
               ...boards,
@@ -137,14 +137,14 @@ export class TrophyHallService {
     complete: CompleteTournament[],
   ): Promise<Map<string, Map<string, PlanBoards>>> {
     const holders = new Map(
-      complete.map((t) => [t.draftId, new Set(t.view.trophyHolders)]),
+      complete.map((t) => [t.draftId, new Set(t.trophyHolders)]),
     );
     const entries = await this.prisma.tournamentEntry.findMany({
       where: {
         tournament: { draftId: { in: [...holders.keys()] } },
         player: {
           userId: {
-            in: [...new Set(complete.flatMap((t) => t.view.trophyHolders))],
+            in: [...new Set(complete.flatMap((t) => t.trophyHolders))],
           },
         },
       },

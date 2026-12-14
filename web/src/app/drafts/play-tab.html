@@ -134,9 +134,7 @@
         </button>
       }
     </div>
-    @if (errorAt('registration'); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="sections.registration"></p>
     <ul class="entries" aria-label="Joined players">
       @for (player of entries(); track player.id) {
         <li>
@@ -156,9 +154,7 @@
               Remove
             </button>
           }
-          @if (errorInRow('joined', player.id); as message) {
-            <p class="error" role="alert">{{ message }}</p>
-          }
+          <p *appChangeFailure="rowPlace('joined', player.id)"></p>
         </li>
       } @empty {
         <li class="empty">Nobody has joined yet.</li>
@@ -223,9 +219,7 @@
         <p id="reopen-round-refusal" class="detail">{{ refusal.message }}</p>
       }
     }
-    @if (errorAt('actions'); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="sections.actions"></p>
     @if (showsYourMatches()) {
       <app-your-matches
         [tournament]="tournament"
@@ -235,9 +229,7 @@
         (confirmMatch)="confirmMatch($event, 'yourMatches')"
       />
     }
-    @if (errorAt('yourMatches'); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="sections.yourMatches"></p>
     @if (roundRobin()) {
       <app-results-grid
         [tournament]="tournament"
@@ -255,9 +247,7 @@
         (clearGameScore)="clearGameScore($event)"
       />
     }
-    @if (errorAt('results'); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="sections.results"></p>
     <h3>Players</h3>
     <ul class="entries" aria-label="Players">
       @for (player of players(); track player.id) {
@@ -297,9 +287,7 @@
               Drop
             </button>
           }
-          @if (errorInRow('players', player.id); as message) {
-            <p class="error" role="alert">{{ message }}</p>
-          }
+          <p *appChangeFailure="rowPlace('players', player.id)"></p>
         </li>
       }
     </ul>
@@ -307,6 +295,4 @@
 } @else {
   <app-loading-animation size="tab">Loading the tournament…</app-loading-animation>
 }
-@if (errorAt('foot'); as message) {
-  <p class="error" role="alert">{{ message }}</p>
-}
+<p *appChangeFailure="sections.foot"></p>

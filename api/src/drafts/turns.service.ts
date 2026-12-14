@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import {
+  type AppliedPick,
+  applyPick,
   cascade,
   currentTurn,
   draftComplete,
   draftSize,
   pickProblem,
+  type QueuedCardAt,
   queuePicksBeforeAnotherPlayerPicks,
-  queuesAfterPick,
-  type QueuesAfterPick,
   TURN_STATES,
 } from 'engine';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -25,14 +26,18 @@ import {
 } from './draft-events.js';
 import { DraftLock, type LockedDraft } from './draft-lock.js';
 import { DRAFT_SIZE_FIELDS, MADE_PICK, SEAT_ORDER } from './draft-shapes.js';
-import { recordPlanEffects } from './plan-picks.js';
-import { recordQueueEffects, restoreQueues } from './queue-effects.js';
+import { persistPickEffects, undoPickEffects } from './pick-effects.js';
 import {
   checkStarted,
   lockQueue,
   QueueRefusedError,
 } from './queue-refusals.js';
-import { engineView, readTurn, type TurnRead } from './turn-read.js';
+import {
+  engineView,
+  setTurnReadFrom,
+  readTurn,
+  type TurnRead,
+} from './turn-read.js';
 
 const PICK_LOG = {
   // Stryker disable next-line ObjectLiteral: a behaviour change the specs can't reach, not an equivalent mutant: picks are inserted in number order, imports included, and never updated while this read returns them, so the specs' database returns them in that order without it, but a real Postgres's vacuum can reorder rows.
@@ -205,12 +210,12 @@ export class TurnsService {
         // the turn the player confirmed has passed.
         // Stryker disable next-line OptionalChaining: a Drafting draft always has a current turn, because the pick that takes its last turn moves it to Complete.
         if (currentTurn(size, turnRead.picked.length)?.seat !== seat) return [];
-        const { queues, context } = engineView(turnRead);
+        const { state, pool } = engineView(turnRead);
         const picks = queuePicksBeforeAnotherPlayerPicks(
-          { ...size, picked: context.picked },
+          { ...size, picked: state.picked },
           seat,
-          queues[seat].queue,
-          context.pool,
+          state.queues[seat].queue,
+          pool,
         );
         if (
           picks.length !== poolCardIds.length ||
@@ -250,24 +255,44 @@ export class TurnsService {
     turnRead: TurnRead,
   ): Promise<DraftEvent[]> {
     const { players } = turnRead;
-    const { queues, context } = engineView(turnRead);
+    const { state, pool } = engineView(turnRead);
+    const isBot = (seat: number) => players[seat].user.isBot;
     const picks = cascade(
-      { ...draftSize(draft, players.length), picked: context.picked },
-      queues.map((queue, seat) => ({
+      { ...draftSize(draft, players.length), picked: state.picked },
+      state.queues.map((queue, seat) => ({
         ...queue,
         // A bot picks on its own timer, so the cascade sees its queue as empty.
-        ...(players[seat].user.isBot && { queue: [] }),
+        ...(isBot(seat) && { queue: [] }),
       })),
-      context.pool,
+      pool,
     );
     const events: DraftEvent[] = [];
-    for (const { pick, ...effects } of picks) {
-      const { userId } = players[pick.seat];
+    for (const effects of picks) {
+      const { pick } = effects;
+      // The cascade gives each pick's effects, not its next turn state, so
+      // the next state is built here: the effects' queues, each bot's queue
+      // kept as the turn holds it (never the empty one the cascade saw), and
+      // the picks so far plus this card.
+      const applied: AppliedPick<QueuedCardAt> = {
+        effects,
+        next: {
+          queues: effects.queues.map((queue, seat) =>
+            isBot(seat) ? state.queues[seat] : queue,
+          ),
+          picked: [...turnRead.picked, pick.card],
+        },
+      };
       events.push(
-        ...(await this.pickCard(draft, turnRead, userId, pick.card, {
-          queued: true,
-          effects,
-        })),
+        ...(await this.pickCard(
+          draft,
+          turnRead,
+          players[pick.seat].userId,
+          pick.card,
+          {
+            queued: true,
+            applied,
+          },
+        )),
       );
     }
     return events;
@@ -297,9 +322,10 @@ export class TurnsService {
    * The user picks the pool card `poolCardId` on their turn, in a draft
    * that is Drafting; `queued` if it was picked from their queue. It is
    * checked against `turnRead`, the draft as the turn holds it, which it then
-   * changes as it changes the database. Its `effects` on queues, and the
-   * plan board it lands on, are worked out here, by the engine from `turnRead`, unless a cascade has
-   * worked them out already; either way they are persisted the same way.
+   * sets from the next turn state. The engine's step is applied here to
+   * `turnRead`, unless a cascade pick passes its effects and the next turn
+   * state `cascadeFrom` built from them (`applied`); either way the effects
+   * are persisted the same way, through `persistPickEffects`.
    * Throws PickRefusedError if they can't, and NotAPlayerError, before the
    * engine's pick check, if the user has no seat.
    */
@@ -310,14 +336,14 @@ export class TurnsService {
     poolCardId: string,
     {
       queued,
-      effects,
+      applied,
     }: {
       queued: boolean;
-      effects?: QueuesAfterPick;
+      applied?: AppliedPick<QueuedCardAt>;
     },
   ): Promise<DraftEvent[]> {
     const { tx, id: draftId } = draft;
-    const { players, picked } = turnRead;
+    const { players } = turnRead;
     const name = turnRead.names.get(poolCardId);
     if (name === undefined) {
       throw new PickRefusedError({
@@ -328,29 +354,32 @@ export class TurnsService {
     const seat = players.findIndex((player) => player.userId === userId);
     if (seat === -1) throw new NotAPlayerError('picks');
     const size = draftSize(draft, players.length);
-    const problem = pickProblem({ ...size, picked }, seat, poolCardId);
+    const problem = pickProblem(
+      { ...size, picked: turnRead.picked },
+      seat,
+      poolCardId,
+    );
     if (problem) throw new PickRefusedError(problem);
     const made = await tx.pick.create({
       data: {
         draftId,
-        number: picked.length + 1,
+        number: turnRead.picked.length + 1,
         playerId: players[seat].id,
         poolCardId,
       },
       select: MADE_PICK,
     });
-    // Worked out once, by the cascade or here, and persisted the same way.
-    const { queues, landsOn } =
-      effects ?? effectsOf(turnRead, seat, poolCardId);
-    await recordPlanEffects(tx, made, landsOn);
-    turnRead.queues = await recordQueueEffects(
+    // Applied once, by the cascade or here, and persisted the same way.
+    const { effects, next: nextState } =
+      applied ?? applyPickTo(turnRead, seat, poolCardId);
+    await persistPickEffects(
       tx,
       made,
       players.map((player) => player.id),
-      turnRead.queues,
-      queues,
+      effects,
     );
-    picked.push(poolCardId);
+    setTurnReadFrom(turnRead, nextState);
+    const picked = turnRead.picked;
     const next = currentTurn(size, picked.length);
     const events: DraftEvent[] = [
       {
@@ -407,7 +436,7 @@ export class TurnsService {
               'Only the latest pick can be undone, and the picks have changed.',
           });
         }
-        await restoreQueues(tx, latest.id);
+        await undoPickEffects(tx, latest.id);
         // Deleting the pick takes it out of its player's plan too.
         await tx.pick.delete({ where: { id: latest.id } });
         return [
@@ -424,15 +453,14 @@ export class TurnsService {
 }
 
 /**
- * What the engine says `seat`'s pick of `poolCardId` does to each queue,
- * and where it lands, from `turnRead`, the draft as the turn holds it
- * before the pick.
+ * The engine's step for `seat`'s pick of `poolCardId`, applied to
+ * `turnRead`, the draft as the turn holds it before the pick.
  */
-function effectsOf(
+function applyPickTo(
   turnRead: TurnRead,
   seat: number,
   poolCardId: string,
-): QueuesAfterPick {
-  const { queues, context } = engineView(turnRead);
-  return queuesAfterPick({ seat, card: poolCardId }, queues, context);
+): AppliedPick<QueuedCardAt> {
+  const { state, pool } = engineView(turnRead);
+  return applyPick(state, { seat, card: poolCardId }, pool);
 }

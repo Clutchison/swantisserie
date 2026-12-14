@@ -1,9 +1,7 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, signal, type Signal } from '@angular/core';
 import type {
   DraftCreationProblem,
   DraftPowersView,
-  DraftRefusal,
   DraftState,
   DraftView,
   PlanView,
@@ -12,7 +10,6 @@ import type {
   TurnState,
 } from 'contract';
 import { isTurnState } from 'engine';
-import type { Changes } from '../changes';
 
 /**
  * The media query of the draft page's desktop layout, where the tabs sit at
@@ -112,76 +109,8 @@ export function hasTurn(draft: DraftView): draft is Extract<DraftView, { state: 
   return isTurnState(draft.state);
 }
 
-/**
- * A 409 from the drafts API; its body, if any, says why. Its `error` is any
- * DraftRefusal code but `not-in-pool`, which comes as a 404.
- */
-export type RefusalResponse = HttpErrorResponse & { error: DraftRefusal | null };
-
-/**
- * Whether the API refused a request because the draft has moved on: whether
- * it answered 409, whatever the code. Any other failure, `not-in-pool`'s
- * 404 included, is not a refusal and shows as a generic failure.
- */
-export function isRefusal(err: unknown): err is RefusalResponse {
-  return err instanceof HttpErrorResponse && err.status === 409;
-}
-
-/**
- * Why a change failed: the API's reason when it refused the change because
- * the draft, queue or plan has moved on, e.g. a card was lost; else `fallback`.
- */
-export function changeFailure(err: unknown, fallback: string): string {
-  // Stryker disable next-line OptionalChaining: the api's 409 always carries a refusal body.
-  return (isRefusal(err) && err.error?.message) || fallback;
-}
-
 /** What a failed change to the players or seats says when the api gives no reason. */
 export const PLAYERS_CHANGE_FAILED = "Couldn't update the players. Try again in a moment.";
-
-/** What sends a change to the draft; undefined when the viewer thought better of it. */
-type Sending = (() => Promise<unknown>) | undefined;
-
-/**
- * Sends one change to the draft through `changes`, which keeps focus and
- * sends one change at a time, and answers whether it was made. `go` asks
- * the viewer whatever it must, then answers what sends the change, or
- * nothing if they thought better of it. Before it is sent, `started` runs;
- * if it fails, `failed` hears why: the api's reason if it refused, else
- * `failure`. `options` are `Changes.send`'s.
- */
-export function sendDraftChange(
-  changes: Changes,
-  go: () => Sending | Promise<Sending>,
-  {
-    failure,
-    started,
-    failed,
-    ...options
-  }: {
-    failure: string;
-    started: () => void;
-    failed: (message: string) => void;
-    keep?: string[];
-    status?: string;
-    busyOnceMade?: boolean;
-  },
-): Promise<boolean> {
-  return changes.send(async () => {
-    // Not awaited when `go` asks nothing, so the change is sent at once, as pressed.
-    const made = go();
-    const sending = made instanceof Promise ? await made : made;
-    if (!sending) return;
-    started();
-    try {
-      await sending();
-      return true;
-    } catch (err) {
-      failed(changeFailure(err, failure));
-      return false;
-    }
-  }, options);
-}
 
 /** What a failed change to the queue says when the api gives no reason. */
 export const QUEUE_CHANGE_FAILED = "Couldn't change your queue. Try again in a moment.";

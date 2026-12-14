@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { MIN_TOURNAMENT_PLAYERS, type TournamentSetupRequest } from 'contract';
-import { roundRobinMatches } from 'engine';
+import type { TournamentSetupRequest } from 'contract';
+import { MIN_TOURNAMENT_PLAYERS, roundRobinMatches } from 'engine';
 import { NotAPlayerError } from '../drafts/draft-errors.js';
 import { DraftLock } from '../drafts/draft-lock.js';
 import type { DraftEvent } from '../drafts/draft-events.js';
