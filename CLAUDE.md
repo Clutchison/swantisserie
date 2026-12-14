@@ -44,14 +44,15 @@ Mutation testing (Stryker, engine, web and api) is in `docs/agents/mutation-test
 
 ## Workflow
 
-- **Every change**: issue → branch → PR → `scripts/check` green → merge when the user says. Read `docs/agents/git-workflow.md` before your first commit of a session; Branch rules are in `docs/agents/issue-tracker.md`.
+- **Every change**: issue → branch → PR → `scripts/check` green → merge when the user says. Read `docs/agents/git-workflow.md` before your first edit of a session; Branch rules are in `docs/agents/issue-tracker.md`.
 - **`scripts/check` is the one definition of green**: the pre-commit hook and CI run it. Run it before every push and fix what it reports.
 - **Fresh worktree: run `scripts/setup` first**; without it the check tests a stale build.
 - **Coding rules**: read `CODING_STANDARDS.md`, when it exists, before writing code.
+- **Running the app**: when the project section has no `## Run`, add it the first time you need to start the app: a **Start** line (the command that starts it, or "n/a") and a **Smoke test** line (one action a user takes, and what they should see, or "n/a").
 
 ## Specs (full process)
 
 - **Building a spec**: spec → spec branch → tickets squashed in → three-axis review → PR → `/retro-for-spec`. The steps: `docs/agents/spec-workflow.md`. These override `implement-spec`, `implement`, `to-tickets`, `code-review` and `retro` wherever they disagree.
-- **Writing tickets, building one, reviewing, retros**: the rules are in `docs/agents/implementing.md`. Read it before slicing a spec or starting an implementer.
+- **Writing tickets, building one, reviewing, retros**: the rules are in `docs/agents/implementing.md`. Read it before slicing a spec, starting an implementer, or writing a triage Agent Brief.
 - **An implementer** follows `docs/agents/implementer-brief.md`, with its slots filled by the orchestrator.
 <!-- starter:end -->

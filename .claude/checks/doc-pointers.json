@@ -1,0 +1,5 @@
+{
+  "allow": [
+    { "value": "SyntaxError", "reason": "JavaScript's built-in error, thrown by JSON.parse; not this project's code" }
+  ]
+}

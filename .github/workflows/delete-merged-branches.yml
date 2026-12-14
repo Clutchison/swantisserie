@@ -12,21 +12,24 @@ on:
     types: [closed]
     branches: [main]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   delete:
     if: github.event.pull_request.merged
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
       - name: Delete the branches this PR merged
         env:
           MERGE: ${{ github.event.pull_request.merge_commit_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # A squash or rebase merge leaves no ancestry to follow. The repo's
@@ -45,6 +48,7 @@ jobs:
                 ! git merge-base --is-ancestor "$tip" "$before"; then
                 echo "Deleting $branch"
                 # GitHub may have deleted the PR's own branch already.
-                git push origin --delete "$branch" || echo "  already gone"
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" >/dev/null ||
+                  echo "  already gone"
               fi
             done
