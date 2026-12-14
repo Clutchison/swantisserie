@@ -18,7 +18,9 @@ Before touching picks, queues, plans, cascades, bots, pick import or undo, read 
 
 Every workspace caps its vitest workers in its own config, so run `npm test -w <workspace>` with no `--maxWorkers`; `ng test` rejects that flag. For one web spec, add `-- --include <spec path>`.
 
-Mutation testing (Stryker, engine, web and api) is in `docs/agents/mutation-testing.md`, including what it has covered and the planned runs, which a Stryker ticket takes its area from. Start it with `npm run test:mutation -w <workspace>`, keeping the runner count its config sizes at start (see the doc).
+The api's suites run out of ports beside another api run (#1010), so every api test run on this machine takes one lock: run them as `flock /tmp/swantisserie-tests.lock npm test -w api`. Run `scripts/check` bare: its test step takes the lock itself, and would wait forever on a caller that already holds it.
+
+Mutation testing (Stryker, engine, web and api) is in `docs/agents/mutation-testing.md`, including what it has covered and the planned runs, which a Stryker ticket takes its area from. Start it with `npm run test:mutation -w <workspace>` (for the api, `flock /tmp/swantisserie-tests.lock npm run test:mutation -w api`), keeping the runner count its config sizes at start (see the doc).
 
 ## Domain
 

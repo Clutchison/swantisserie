@@ -9,8 +9,10 @@ The engine, web and api workspaces are set up for it.
 ```sh
 npm run test:mutation -w engine
 npm run test:mutation -w web
-npm run test:mutation -w api
+flock /tmp/swantisserie-tests.lock npm run test:mutation -w api
 ```
+
+The api run takes the machine-wide test lock, as every api test run does: why is in the project `CLAUDE.md`, **Running tests**.
 
 Each workspace's Stryker config (`<workspace>/stryker.config.mjs`) sizes its own runner count when the run starts; see [The runner count](#the-runner-count), including when to pass `--concurrency N`. Don't start Stryker from the repo root, which has no config: left alone, Stryker starts one runner per core but one, which is 23 on the shared dev machine, and earlyoom will kill the run. Check `free -h` before a run. If earlyoom kills a run anyway, follow the steps in the shared machine's `CLAUDE.md` (`../CLAUDE.md` from the repo root) before rerunning.
 

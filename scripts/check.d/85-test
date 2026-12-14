@@ -2,7 +2,21 @@
 # Every workspace's tests. Each caps its vitest workers in its own config, so
 # pass no --maxWorkers (ng test rejects it). The api's race specs run only when
 # RACE_DATABASE_URL names a local Postgres; CI runs them in their own job.
+#
+# Both commands run under one machine-wide lock, so two test runs on this
+# machine queue rather than overlap: the api's suites open about 20k sockets
+# and run out of ports side by side (#1010), and two prisma generates in one
+# worktree would write api/src/generated/ at once. Never wrap scripts/check in
+# this lock: this step would then wait on its own caller forever. TESTS_LOCK
+# overrides the path for this step's own test.
 set -eu
 cd "$(dirname "$0")/../.."
-npm exec -w api -- prisma generate
-exec npm test
+lock=${TESTS_LOCK:-/tmp/swantisserie-tests.lock}
+if ! command -v flock >/dev/null 2>&1; then
+	echo "85-test needs flock (util-linux) on PATH to take $lock" >&2
+	exit 1
+fi
+# A killed run's orphaned npm keeps the lock until it ends: say why we wait.
+flock -n "$lock" true ||
+	echo "85-test: waiting for another test run on this machine to free $lock" >&2
+exec flock "$lock" sh -c 'npm exec -w api -- prisma generate && exec npm test'
