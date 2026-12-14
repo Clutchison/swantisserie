@@ -72,7 +72,6 @@ export default {
     'src/drafts/turns.service.ts',
     'src/drafts/turn-read.ts',
     'src/drafts/pick-effects.ts',
-    'src/drafts/queue-clearing.ts',
   ],
   // Every api spec boots the whole app, so the dry run runs nearly every spec
   // file, one after another on Stryker's single vitest worker. Its measured

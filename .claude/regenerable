@@ -1,0 +1,6 @@
+# Ignored paths a worktree can regenerate, one name per line (workflow.regenerable()
+# matches any path part): squash-ticket does not count them as changes.
+# The Prisma client (api/src/generated/), rebuilt by prisma generate.
+generated
+# A worktree's .env, a copy of .env.local-dev written by scripts/setup.d/05-local-env.
+.env

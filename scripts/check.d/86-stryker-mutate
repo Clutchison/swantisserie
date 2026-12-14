@@ -1,0 +1,22 @@
+#!/bin/sh
+# Every file a workspace's Stryker `mutate` list names exists (#1018), so a
+# renamed or deleted file can't drop out of mutation testing unnoticed.
+# Reads the workspaces from the root package.json's `workspaces` (globs
+# expanded), imports each one's stryker.config.mjs with node, so a computed
+# list is read as Stryker reads it, and checks every entry that is neither a
+# glob nor a `!` exclusion against the workspace's folder. A glob is what
+# minimatch's hasMagic() says, as Stryker's own options validator asks it,
+# or a brace that expands to several patterns (`src/{a,b}.ts`). A range
+# (`src/app.ts:1-11`) checks its file, split off by Stryker's own
+# MUTATION_RANGE_REGEX. Both minimatch and the regex are loaded
+# from the @stryker-mutator/core this step's checkout installed. The JavaScript
+# is scripts/lib/stryker-mutate.mjs; `--concurrency` skips each config's
+# runner sizing, which throws when memory is short. A workspace
+# without a config is skipped; a config with no `mutate` passes. Fails naming
+# the config and the entry: a missing file, a folder (Stryker mutates nothing
+# for one), or a `mutate` that isn't a list. Reads the checkout the step runs
+# in.
+set -eu
+lib=$(cd "$(dirname "$0")/../lib" && pwd)/stryker-mutate.mjs
+cd "$(git rev-parse --show-toplevel)"
+exec node "$lib" --concurrency

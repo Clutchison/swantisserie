@@ -8,6 +8,8 @@ New feature tests go in that feature's spec file. Split templates, styles and JS
 
 Update `PLAN.md` in the PR that changes the behaviour it describes. Mark a line that isn't built yet "Not yet built (#N)", naming the ticket that builds it; that ticket removes its own markers.
 
+Before writing or editing web UI code, read `docs/agents/web-ui.md`: control styles, button order, live regions, failures and focus by the control that sent a change.
+
 Before writing or editing a web spec, read `docs/agents/web-specs.md`: query by role and name, assert behaviour, flush requests by URL.
 
 Before touching picks, queues, plans, cascades, bots, pick import or undo, read `docs/agents/pick-effects.md`: it names the files in the chain, so read only those you will edit.
@@ -16,7 +18,9 @@ Before touching picks, queues, plans, cascades, bots, pick import or undo, read 
 
 Every workspace caps its vitest workers in its own config, so run `npm test -w <workspace>` with no `--maxWorkers`; `ng test` rejects that flag. For one web spec, add `-- --include <spec path>`.
 
-Mutation testing (Stryker, engine, web and api) is in `docs/agents/mutation-testing.md`, including what it has covered and the planned runs, which a Stryker ticket takes its area from. Start it with `npm run test:mutation -w <workspace>`, keeping the runner count its config sizes at start (see the doc).
+The api's suites run out of ports beside another api run (#1010), so every api test run on this machine takes one lock: run them as `flock /tmp/swantisserie-tests.lock npm test -w api`. Run `scripts/check` bare: its test step takes the lock itself, waiting at most 5 minutes for it, then fails naming the lock. So while a long run holds it, such as an api Stryker run, every check, commit and squash on the machine fails after that wait; so does a check wrapped in the lock.
+
+Mutation testing (Stryker, engine, web and api) is in `docs/agents/mutation-testing.md`, including what it has covered and the planned runs, which a Stryker ticket takes its area from. Start it with `npm run test:mutation -w <workspace>` (for the api, `flock /tmp/swantisserie-tests.lock npm run test:mutation -w api`), keeping the runner count its config sizes at start (see the doc).
 
 ## Domain
 

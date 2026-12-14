@@ -55,7 +55,7 @@ The repo is an npm-workspaces monorepo with four packages: `contract`, `engine`,
 
 1. Use Node 24 (`.node-version` is read by fnm/nvm; Heroku uses `engines.node`).
 2. `npm install` at the repo root installs every workspace.
-3. `cp .env.example .env` and fill in the values (see #1 for Neon and #4 for Discord).
+3. `cp .env.example .env` and fill in the values (see #1 for Neon and #4 for Discord). In a checkout with no `.env`, `scripts/setup` writes one from `.env.local-dev`, naming only the local `swantisserie_dev` database; it never touches an existing `.env`.
 4. `npm run migrate:deploy -w api` applies the migrations to the database in `DIRECT_URL`.
 
 ### Scripts (run from the root)

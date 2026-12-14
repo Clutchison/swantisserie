@@ -353,7 +353,7 @@ button:focus-visible,
 }
 
 /*
- * A scroller focus can't move, as a named region (see CODING_STANDARDS.md): muted, as it frames
+ * A scroller focus can't move, as a named region (see docs/agents/web-ui.md): muted, as it frames
  * content rather than marking a control. No specificity, so a component can override it.
  */
 :where([role='region'][tabindex='0']:focus-visible) {
