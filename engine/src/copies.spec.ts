@@ -3,6 +3,19 @@ import { swapOrLose } from './copies.js';
 import { onBoards } from './queue.fixtures.js';
 
 describe('swapOrLose', () => {
+  it('gives the lost row with every field it carries', () => {
+    expect(
+      swapOrLose(
+        [
+          { card: 'bolt-1', board: 'Sideboard', position: 4 },
+          { card: 'spike', board: 'Mainboard', position: 6 },
+        ],
+        'bolt-1',
+        [],
+      ).lost,
+    ).toEqual({ card: 'bolt-1', board: 'Sideboard', position: 4 });
+  });
+
   it('leaves a queue that doesn’t hold the card as it is', () => {
     expect(swapOrLose(onBoards(['spike']), 'bolt-1', ['bolt-2'])).toEqual({
       queue: onBoards(['spike']),
@@ -42,10 +55,13 @@ describe('swapOrLose', () => {
   it('loses the card when the queue holds every copy, or there is none', () => {
     expect(
       swapOrLose(onBoards(['bolt-2', 'bolt-1']), 'bolt-1', ['bolt-2']),
-    ).toEqual({ queue: onBoards(['bolt-2']), lost: 'bolt-1' });
+    ).toEqual({
+      queue: onBoards(['bolt-2']),
+      lost: { card: 'bolt-1', board: 'Mainboard' },
+    });
     expect(swapOrLose(onBoards(['bolt-1', 'spike']), 'bolt-1', [])).toEqual({
       queue: onBoards(['spike']),
-      lost: 'bolt-1',
+      lost: { card: 'bolt-1', board: 'Mainboard' },
     });
   });
 });

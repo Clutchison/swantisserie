@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cascade } from './cascade.js';
-import { onBoards } from './queue.fixtures.js';
-import type { SeatQueue, StealBehavior } from './queue.js';
+import { onBoards, queuedAt } from './queue.fixtures.js';
+import type { QueuedCardAt, SeatQueue, StealBehavior } from './queue.js';
 
 /**
  * A cascade's seats, one per queue in `queues`: on pause queue, the queue
@@ -340,6 +340,7 @@ describe('cascade', () => {
             },
           ],
           landsOn: 'Mainboard',
+          ownCopy: { card: 'bolt-1', board: 'Mainboard' },
         },
         {
           pick: { seat: 1, card: 'bolt-2' },
@@ -361,6 +362,7 @@ describe('cascade', () => {
             },
           ],
           landsOn: 'Mainboard',
+          ownCopy: { card: 'bolt-2', board: 'Mainboard' },
         },
       ]);
     });
@@ -382,34 +384,61 @@ describe('cascade', () => {
       ]);
     });
 
-    it('gives a queue that loses a card under pause queue the rest it keeps, and says it paused it', () => {
-      const [first] = cascade(
-        { players: 2, picksPerPlayer: 2, doublePicks: 0, picked: [] },
-        seatsOf([['shock'], ['shock', 'bolt-1']]),
-        bolts,
-      );
-      expect(first.queues[1]).toEqual({
-        queue: onBoards(['bolt-1']),
-        lost: { card: 'shock', queueLoss: 'QueuePaused' },
-        stealBehavior: 'PauseQueue',
-        queuePaused: true,
-      });
-    });
-
-    it('gives a queue that loses a card under pick next the rest it keeps', () => {
-      const [first] = cascade(
-        { players: 2, picksPerPlayer: 2, doublePicks: 0, picked: [] },
-        seatsOf([['shock'], ['shock', 'bolt-1']], {
-          stealBehaviors: ['PauseQueue', 'PickNext'],
-        }),
-        bolts,
-      );
-      expect(first.queues[1]).toEqual({
-        queue: onBoards(['bolt-1']),
-        lost: { card: 'shock', queueLoss: 'StayedQueuePicking' },
-        stealBehavior: 'PickNext',
+    it('keeps the fields of the caller’s rows in each pick’s queues and taken-out rows', () => {
+      // Seat 0 takes bolt-1, so seat 1 queues bolt-2 in its place, which it
+      // then picks; seat 2 loses bolt-2, which pauses its queue.
+      const seatQueue = (
+        state: Omit<SeatQueue<QueuedCardAt>, 'stealBehavior' | 'queuePaused'>,
+      ) => ({
+        ...state,
+        stealBehavior: 'PauseQueue' as const,
         queuePaused: false,
       });
+      expect(
+        cascade(
+          { players: 3, picksPerPlayer: 1, doublePicks: 0, picked: [] },
+          [
+            seatQueue({ queue: [queuedAt('bolt-1', 3, 'Sideboard')] }),
+            seatQueue({
+              queue: [queuedAt('bolt-1', 1, 'Sideboard'), queuedAt('shock', 4)],
+            }),
+            seatQueue({
+              queue: [queuedAt('bolt-2', 5, 'Sideboard'), queuedAt('shock', 6)],
+            }),
+          ],
+          bolts,
+        ),
+      ).toMatchObject([
+        {
+          pick: { seat: 0, card: 'bolt-1' },
+          ownCopy: queuedAt('bolt-1', 3, 'Sideboard'),
+          queues: [
+            { queue: [] },
+            {
+              queue: [queuedAt('bolt-2', 1, 'Sideboard'), queuedAt('shock', 4)],
+            },
+            {
+              queue: [queuedAt('bolt-2', 5, 'Sideboard'), queuedAt('shock', 6)],
+            },
+          ],
+        },
+        {
+          pick: { seat: 1, card: 'bolt-2' },
+          landsOn: 'Sideboard',
+          ownCopy: queuedAt('bolt-2', 1, 'Sideboard'),
+          queues: [
+            { queue: [] },
+            { queue: [queuedAt('shock', 4)] },
+            {
+              queue: [queuedAt('shock', 6)],
+              lost: {
+                ...queuedAt('bolt-2', 5, 'Sideboard'),
+                queueLoss: 'QueuePaused',
+              },
+            },
+          ],
+        },
+      ]);
     });
   });
 });

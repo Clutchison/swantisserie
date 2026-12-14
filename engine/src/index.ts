@@ -15,8 +15,10 @@ export { myStats } from './my-stats.js';
 export type { StatsTournament } from './my-stats.js';
 export { pickProblem } from './pick.js';
 export { pickImportEffects, readPickImport } from './pick-import.js';
-export { queueAfterUndo, queuesAfterPick } from './queue.js';
+export { applyPick, queueAfterUndo, queuesAfterPick } from './queue.js';
 export type {
+  AppliedPick,
+  LostQueuedCard,
   PickEffects,
   PlanBoard,
   QueueAfterPick,
@@ -26,6 +28,7 @@ export type {
   QueuedCopy,
   SeatQueue,
   StealBehavior,
+  TurnState,
 } from './queue.js';
 export { queuePicksBeforeAnotherPlayerPicks } from './queue-picks.js';
 export { shuffle } from './shuffle.js';

@@ -37,47 +37,53 @@ export function availableCopies(
  * queue's copies that is one of `copies`, otherwise none. `copies` is the
  * card's available copies, as `availableCopies` offers them.
  */
-export function ownPickCopy(
-  queue: readonly QueuedCopy[],
+export function ownPickCopy<Row extends QueuedCopy>(
+  queue: readonly Row[],
   card: string,
   copies: readonly string[],
-): QueuedCopy | undefined {
+): Row | undefined {
   return (
     queue.find((queued) => queued.card === card) ??
     queue.find((queued) => copies.includes(queued.card))
   );
 }
 
-/** A queue after another player picks a card it holds. */
-export interface SwappedOrLost {
+/**
+ * A queue after another player picks a card it holds, its rows as the
+ * caller gave them.
+ */
+export interface SwappedOrLost<Row extends QueuedCopy = QueuedCopy> {
   /** The queued copies, in order. */
-  queue: QueuedCopy[];
+  queue: Row[];
   /** The picked card and the copy swapped in for it, in the same place. */
   swapped?: Swap;
-  /** The picked card, if the queue lost it: no copy was available for it. */
-  lost?: string;
+  /** The picked card's row, if the queue lost it: no copy was available for it. */
+  lost?: Row;
 }
 
 /**
  * What another player's pick of `card` does to a queue holding it: the
  * card is swapped, in the same place and on the same plan board, for the
  * first of `copies` the queue doesn't hold; with no such copy, it is lost
- * and leaves the queue. A queue that doesn't hold the card comes back as it
+ * and leaves the queue, and its row is returned as `lost`. The swapped-in
+ * copy is the stolen row with only its card replaced, so it keeps its plan
+ * board and every other field the caller's row carries. Every other row is
+ * kept as it is, and a queue that doesn't hold the card comes back as it
  * is. `copies` is the card's available copies, as `availableCopies` offers
  * them.
  */
-export function swapOrLose(
-  queue: readonly QueuedCopy[],
+export function swapOrLose<Row extends QueuedCopy>(
+  queue: readonly Row[],
   card: string,
   copies: readonly string[],
-): SwappedOrLost {
+): SwappedOrLost<Row> {
   const at = queue.findIndex((queued) => queued.card === card);
   if (at === -1) return { queue: [...queue] };
   const copy = copies.find(
     (copy) => !queue.some((queued) => queued.card === copy),
   );
   return copy === undefined
-    ? { queue: queue.toSpliced(at, 1), lost: card }
+    ? { queue: queue.toSpliced(at, 1), lost: queue[at] }
     : {
         queue: queue.with(at, { ...queue[at], card: copy }),
         swapped: { out: card, in: copy },
