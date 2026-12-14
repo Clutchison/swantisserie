@@ -27,6 +27,8 @@ api/src/generated/
 .env
 .env.*
 !.env.example
+# The local database's URLs (scripts/setup.d/05-local-env copies it to .env)
+!.env.local-dev
 
 # Logs
 *.log

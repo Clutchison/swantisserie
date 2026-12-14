@@ -14,7 +14,10 @@ import { migrations, type TestDatabase, truncate } from './test-database.js';
  */
 export const RACE_DATABASE_URL = 'RACE_DATABASE_URL';
 
-/** The hosts a race database may be made on: a server on this machine. */
+/**
+ * The hosts a race database may be made on: a server on this machine.
+ * `scripts/setup.d/05-local-env` is its Python counterpart for `.env.local-dev`.
+ */
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
 /** A test database on a real Postgres server, where transactions can race. */
