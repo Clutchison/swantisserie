@@ -83,7 +83,8 @@ export interface SentChange extends SendOptions {
    * Where the failure shows now, given `place`, which may have gone from
    * the page since: `place` itself while it shows, else a place that does.
    * Read reactively, as the page changes. Without it, the failure stays at
-   * `place`. A removed row's failure, for one, moves to the tools.
+   * `place`. On the plan tab, for one, a failure from a row that has left
+   * its plan board moves to the tab's tools.
    */
   fallback?: (place: FailurePlace) => FailurePlace;
   /**

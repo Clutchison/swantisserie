@@ -9,63 +9,14 @@
 # or a brace that expands to several patterns (`src/{a,b}.ts`). A range
 # (`src/app.ts:1-11`) checks its file, split off by Stryker's own
 # MUTATION_RANGE_REGEX. Both minimatch and the regex are loaded
-# from the @stryker-mutator/core this step's checkout installed. A workspace
+# from the @stryker-mutator/core this step's checkout installed. The JavaScript
+# is scripts/lib/stryker-mutate.mjs; `--concurrency` skips each config's
+# runner sizing, which throws when memory is short. A workspace
 # without a config is skipped; a config with no `mutate` passes. Fails naming
 # the config and the entry: a missing file, a folder (Stryker mutates nothing
 # for one), or a `mutate` that isn't a list. Reads the checkout the step runs
 # in.
 set -eu
-step=$(cd "$(dirname "$0")" && pwd)/86-stryker-mutate
+lib=$(cd "$(dirname "$0")/../lib" && pwd)/stryker-mutate.mjs
 cd "$(git rev-parse --show-toplevel)"
-# The script is JavaScript, whose `${...}` the shell must leave alone.
-# shellcheck disable=SC2016
-exec node --input-type=module -e '
-import { existsSync, globSync, readFileSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-
-const fromStep = createRequire(process.argv[1]);
-const core = fromStep.resolve("@stryker-mutator/core/package.json");
-const { Minimatch } = createRequire(core)("minimatch");
-// Not in the package exports, so loaded by path: a Stryker upgrade that moves
-// it fails here, loudly.
-const { MUTATION_RANGE_REGEX } = await import(
-  pathToFileURL(join(dirname(core), "dist/src/fs/mutate-pattern-constants.js")).href
-);
-
-const { workspaces = [] } = JSON.parse(readFileSync("package.json", "utf8"));
-const log = console.log;
-let failed = false;
-const fail = (message) => {
-  console.error(message);
-  failed = true;
-};
-for (const workspace of workspaces.flatMap((pattern) => globSync(pattern)).sort()) {
-  const file = `${workspace}/stryker.config.mjs`;
-  if (!existsSync(file)) continue;
-  // Each config logs its sized runner count on import; this step has no use for it.
-  console.log = () => {};
-  const { default: config } = await import(pathToFileURL(resolve(file)).href);
-  console.log = log;
-  const mutate = config.mutate ?? [];
-  if (!Array.isArray(mutate)) {
-    fail(`${file}: mutate is not a list`);
-    continue;
-  }
-  for (const entry of mutate) {
-    if (entry.startsWith("!")) continue;
-    const path = MUTATION_RANGE_REGEX.exec(entry)?.[1] ?? entry;
-    // A brace (`src/{a,b}.ts`) expands to several patterns without magic: a glob too.
-    const pattern = new Minimatch(path);
-    if (pattern.hasMagic() || pattern.set.length > 1) continue;
-    const target = resolve(workspace, path);
-    if (!existsSync(target)) {
-      fail(`${file}: mutate names ${entry}, which does not exist`);
-    } else if (!statSync(target).isFile()) {
-      fail(`${file}: mutate names ${entry}, a directory, which Stryker mutates nothing for`);
-    }
-  }
-}
-process.exit(failed ? 1 : 0);
-' "$step"
+exec node "$lib" --concurrency

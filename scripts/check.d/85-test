@@ -6,17 +6,30 @@
 # Both commands run under one machine-wide lock, so two test runs on this
 # machine queue rather than overlap: the api's suites open about 20k sockets
 # and run out of ports side by side (#1010), and two prisma generates in one
-# worktree would write api/src/generated/ at once. Never wrap scripts/check in
-# this lock: this step would then wait on its own caller forever. TESTS_LOCK
-# overrides the path for this step's own test.
+# worktree would write api/src/generated/ at once. The step waits at most 5
+# minutes for the lock, then fails naming it, so a long holder (an api Stryker
+# run) fails a check before an agent's 10-minute command limit kills it
+# mid-wait (#1013). A scripts/check wrapped in this lock fails the same way.
+# Runs the tests of the checkout it is started in. TESTS_LOCK and
+# TESTS_LOCK_WAIT (seconds) override the path and the wait for this step's own
+# test.
 set -eu
-cd "$(dirname "$0")/../.."
+cd "$(git rev-parse --show-toplevel)"
 lock=${TESTS_LOCK:-/tmp/swantisserie-tests.lock}
+wait=${TESTS_LOCK_WAIT:-300}
 if ! command -v flock >/dev/null 2>&1; then
 	echo "85-test needs flock (util-linux) on PATH to take $lock" >&2
 	exit 1
 fi
-# A killed run's orphaned npm keeps the lock until it ends: say why we wait.
-flock -n "$lock" true ||
+# The lock is held on fd 9, which every command below inherits, so a killed
+# run's orphaned npm keeps it until it ends: say why we wait.
+exec 9>>"$lock"
+if ! flock -n 9; then
 	echo "85-test: waiting for another test run on this machine to free $lock" >&2
-exec flock "$lock" sh -c 'npm exec -w api -- prisma generate && exec npm test'
+	if ! flock -w "$wait" 9; then
+		echo "85-test: gave up after ${wait}s on $lock: another test run holds it" >&2
+		exit 1
+	fi
+fi
+npm exec -w api -- prisma generate
+exec npm test

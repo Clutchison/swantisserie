@@ -15,8 +15,6 @@ import sys
 from urllib.parse import parse_qs, urlsplit
 
 URLS = ("DATABASE_URL", "DIRECT_URL")
-# The hosts a local database may be on: a server on this machine (as
-# api/src/testing/race-database.ts allows), or a Unix socket path in `?host=`.
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
 
 

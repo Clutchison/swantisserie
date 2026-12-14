@@ -90,6 +90,16 @@ class StrykerMutate(CheckDCase, unittest.TestCase):
         out = self.assertFails("api/stryker.config.mjs", "not a list")
         self.assertEqual(len(out.stderr.strip().splitlines()), 1, out.stderr)
 
+    # Review of #1013, 1: sizing a run's runners on import throws when memory is
+    # short, and `--concurrency` on the command line skips that sizing.
+    def test_a_config_that_sizes_its_runners_on_import_is_read_without_sizing(self):
+        self.write("api/src/a.ts", "export {};\n")
+        self.write("api/stryker.config.mjs",
+                   "if (!process.argv.includes('--concurrency'))"
+                   " throw new Error('Not enough memory to start Stryker');\n"
+                   + config("  mutate: ['src/a.ts'],"))
+        self.assertPasses()
+
 
 if __name__ == "__main__":
     unittest.main()
