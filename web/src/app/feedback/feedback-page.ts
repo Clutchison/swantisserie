@@ -1,12 +1,19 @@
 import { DatePipe } from '@angular/common';
 import { HttpClient, httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, Injector, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, Injector } from '@angular/core';
 import type { FeedbackView, ReviewedFeedbackView } from 'contract';
 import { Router, RouterLink, type UrlTree } from '@angular/router';
 import type { Observable } from 'rxjs';
-import { Changes, ChangeStatus, FocusKey, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  Changes,
+  ChangeStatus,
+  failurePlace,
+  FocusKey,
+  SendsChange,
+} from '../changes';
 import { Loaded, LoadBlock } from '../loading/load-block';
-import { saveThenReread } from '../reread';
+import { rereadOnceSaved } from '../reread';
 import { tabInUrl } from '../tab-in-url';
 import { Tab, TabList } from '../tab-list';
 
@@ -16,16 +23,14 @@ type FeedbackTab = (typeof TABS)[number];
 
 const API = '/api/admin/feedback';
 
-/** A failed mark's message, with the item it was pressed on, so it shows in that item. */
-interface Problem {
-  item: FeedbackView['id'];
-  message: string;
-}
+/** Where a mark pressed on `item` shows its failure: in that item. */
+const itemPlace = (item: FeedbackView) => failurePlace(`item ${item.id}`);
 
 /** Where app admins see feedback and mark it reviewed or unreviewed. */
 @Component({
   selector: 'app-feedback-page',
   imports: [
+    ChangeFailure,
     ChangeStatus,
     DatePipe,
     FocusKey,
@@ -55,20 +60,14 @@ export class FeedbackPage {
     this.selectedTab() === 'Reviewed' ? `${API}/reviewed` : API,
   );
   /**
-   * The one failure showing, with the item its mark came from. A failed mark
-   * reads nothing afresh and a change of tab clears it, so that item is still
-   * listed while it shows.
+   * Where a mark's failure shows: in its item. A failed mark reads nothing
+   * afresh and a change of tab clears it, so that item is still listed
+   * while it shows.
    */
-  private readonly problem = signal<Problem | null>(null);
-
-  /** The failure's message if its mark came from `item`, else null. */
-  protected problemAt(item: FeedbackView) {
-    const problem = this.problem();
-    return problem?.item === item.id ? problem.message : null;
-  }
+  protected readonly itemPlace = itemPlace;
 
   protected show(tab: FeedbackTab) {
-    this.problem.set(null);
+    this.changes.clearFailure();
     this.selectedTab.select(tab);
   }
 
@@ -99,13 +98,10 @@ export class FeedbackPage {
    * nearest control before it. A failure shows in `item`.
    */
   private save(item: FeedbackView, request: Observable<unknown>, failure: string) {
-    return this.changes.send(() =>
-      saveThenReread(request, {
-        resource: this.feedback,
-        injector: this.injector,
-        problem: this.problem,
-        failure: () => ({ item: item.id, message: failure }),
-      }),
-    );
+    return this.changes.make({
+      request: rereadOnceSaved(() => request, this.feedback, this.injector),
+      place: itemPlace(item),
+      failure,
+    });
   }
 }

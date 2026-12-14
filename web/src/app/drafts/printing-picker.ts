@@ -21,15 +21,26 @@ import type {
   PreferredPrintings,
 } from 'contract';
 import { firstValueFrom, type Observable } from 'rxjs';
-import { Changes, ChangeStatus, FocusKey, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  Changes,
+  ChangeStatus,
+  failurePlaces,
+  FocusKey,
+  SendsChange,
+  type SentChange,
+} from '../changes';
 import { BasicLandPrintings } from './basic-land-printings';
 import { basicCard } from './basic-lands';
 import { LARGE_IMAGE } from './card-sizes';
-import { changeFailure, PLAN_CHANGE_FAILED } from './drafts';
+import { PLAN_CHANGE_FAILED } from './drafts';
 import { DraftStore } from './draft-store';
 import { PlanApi } from './plan-api';
 import { PreferredPrintingsApi } from './preferred-printings-api';
 import { SetCombobox } from './set-combobox';
+
+/** Where a failed choice's message shows: under the printing and its loading status. */
+const PLACES = failurePlaces('choices');
 
 /** The Printing picker's heading's id, which names the dialog. */
 export const PRINTING_PICKER_HEADING = 'printing-picker-heading';
@@ -49,7 +60,7 @@ export const PRINTING_PICKER_HEADING = 'printing-picker-heading';
 @Component({
   selector: 'app-printing-picker',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ChangeStatus, FocusKey, SendsChange, SetCombobox],
+  imports: [ChangeFailure, ChangeStatus, FocusKey, SendsChange, SetCombobox],
   providers: [Changes],
   templateUrl: './printing-picker.html',
   styleUrls: ['../dialog.scss', './printing-picker.scss'],
@@ -116,7 +127,7 @@ export class PrintingPicker implements OnInit {
       : images.large;
   });
 
-  protected readonly saveError = signal<string | null>(null);
+  protected readonly places = PLACES;
 
   ngOnInit() {
     this.load();
@@ -189,23 +200,16 @@ export class PrintingPicker implements OnInit {
   }
 
   /** Takes the copy it opened from off its plan board, then closes; a refusal is said here. */
-  protected remove() {
-    return this.send(
-      async () => {
-        const stays = this.removing()();
-        try {
-          await this.store.changePlan(
-            this.planApi.removeBasic(this.store.id(), this.land(), this.planBoard()),
-          );
-        } catch (err) {
-          stays();
-          throw err;
-        }
-        // Closes once the plan shows the copy gone, so focus goes back to what is still there.
-        await new Promise<void>((shown) => afterNextRender(shown, { injector: this.injector }));
-      },
-      (err) => changeFailure(err, PLAN_CHANGE_FAILED),
-    );
+  protected async remove() {
+    const stays = this.removing()();
+    const made = await this.send(async () => {
+      await this.store.changePlan(
+        this.planApi.removeBasic(this.store.id(), this.land(), this.planBoard()),
+      );
+      // Closes once the plan shows the copy gone, so focus goes back to what is still there.
+      await new Promise<void>((shown) => afterNextRender(shown, { injector: this.injector }));
+    }, PLAN_CHANGE_FAILED);
+    if (!made) stays();
   }
 
   /** Sends the preferred printing change, then shows it everywhere and closes; a failure is said here, changing nothing. */
@@ -218,22 +222,24 @@ export class PrintingPicker implements OnInit {
 
   /**
    * Runs `change`, the choices ignoring presses meanwhile, then closes; a
-   * failure stays open, saying what `failure` makes of it, with focus kept
-   * on the choice pressed. The page isn't stable until it has done one or
-   * the other.
+   * failure stays open, saying `failure` as `Changes.make` words it, with
+   * focus kept on the choice pressed. The page isn't stable until it has
+   * done one or the other. Answers whether it was made.
    */
-  private send(change: () => Promise<unknown>, failure: (err: unknown) => string) {
-    return this.pendingTasks.run(() =>
-      this.changes.send(async () => {
-        this.saveError.set(null);
-        try {
+  private async send(change: () => Promise<unknown>, failure: SentChange['failure']) {
+    const settled = this.pendingTasks.add();
+    try {
+      return await this.changes.make({
+        request: async () => {
           await change();
           this.dialogRef.close();
-        } catch (err) {
-          this.saveError.set(failure(err));
-        }
-      }),
-    );
+        },
+        place: PLACES.choices,
+        failure,
+      });
+    } finally {
+      settled();
+    }
   }
 }
 

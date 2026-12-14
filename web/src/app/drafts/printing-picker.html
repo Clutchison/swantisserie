@@ -52,9 +52,7 @@
         Loading printings…
       }
     </p>
-    @if (saveError(); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="places.choices"></p>
   </div>
   <div class="dialog-actions">
     <button

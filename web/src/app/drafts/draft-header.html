@@ -124,6 +124,4 @@
 @if (inLobby() && canOrganize() && startProblem(); as problem) {
   <p id="start-problem" class="detail">{{ problem.message }}</p>
 }
-@if (error(); as message) {
-  <p class="error" role="alert">{{ message }}</p>
-}
+<p *appChangeFailure="places.header"></p>

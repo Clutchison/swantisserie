@@ -279,26 +279,6 @@ describe('reportProblem', () => {
   });
 });
 
-describe('trophyHolders', () => {
-  it('is the player ranked first', () => {
-    expect(
-      trophyHolders(standings(['a', 'b'], [played('b', 'a', [2, 0])])),
-    ).toEqual(['b']);
-  });
-
-  it('is everyone who shares first', () => {
-    const matches = [
-      grantedDraw('a', 'b'),
-      played('a', 'c', [2, 0]),
-      played('b', 'c', [2, 0]),
-    ];
-    expect(trophyHolders(standings(['a', 'b', 'c'], matches))).toEqual([
-      'a',
-      'b',
-    ]);
-  });
-});
-
 describe('roundCompletion', () => {
   /** Entries for `players`, those in `dropped` dropped. */
   const entries = (players: string[], dropped: string[] = []) =>

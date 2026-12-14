@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { MIN_TOURNAMENT_PLAYERS, type TournamentSetupRequest } from 'contract';
-import { roundRobinMatches } from 'engine';
+import type { TournamentSetupRequest } from 'contract';
+import { MIN_TOURNAMENT_PLAYERS, roundRobinMatches } from 'engine';
 import { NotAPlayerError } from '../drafts/draft-errors.js';
 import { DraftLock } from '../drafts/draft-lock.js';
 import type { DraftEvent } from '../drafts/draft-events.js';
@@ -117,10 +117,8 @@ export class TournamentRegistrationService {
   /**
    * Takes the draft's player `userId` out of its tournament: they leave,
    * or an organizer removes them. Throws as entryOf does if they aren't in
-   * it: NotAPlayerError when someone who isn't one of the draft's players
-   * leaves, TournamentRefusedError (notJoined, worded for `actor`)
-   * otherwise. Throws TournamentRefusedError too if they are a bot, or the
-   * tournament is past registration.
+   * it or are a bot, and TournamentRefusedError if the tournament is past
+   * registration.
    */
   async removeEntry(
     draftId: string,
@@ -144,8 +142,9 @@ export class TournamentRegistrationService {
    * draft's players. Throws TournamentRefusedError with notJoined('self') if
    * they haven't joined; with not-in-registration if the tournament is past
    * registration; and on marking, with what `readyRefusal` decides if they
-   * are a bot or their mainboard holds fewer than MIN_MAINBOARD_CARDS. Marking ready takes down the player's Ready
-   * notice; unmarking never sets it. Nothing is announced.
+   * are a bot or their mainboard holds fewer than MIN_MAINBOARD_CARDS.
+   * Marking ready takes down the player's Ready notice; unmarking never sets
+   * it. Nothing is announced.
    */
   async setReady(
     draftId: string,

@@ -15,8 +15,10 @@ export { myStats } from './my-stats.js';
 export type { StatsTournament } from './my-stats.js';
 export { pickProblem } from './pick.js';
 export { pickImportEffects, readPickImport } from './pick-import.js';
-export { queueAfterUndo, queuesAfterPick } from './queue.js';
+export { applyPick, queueAfterUndo, queuesAfterPick } from './queue.js';
 export type {
+  AppliedPick,
+  LostQueuedCard,
   PickEffects,
   PlanBoard,
   QueueAfterPick,
@@ -26,18 +28,17 @@ export type {
   QueuedCopy,
   SeatQueue,
   StealBehavior,
+  TurnState,
 } from './queue.js';
 export { queuePicksBeforeAnotherPlayerPicks } from './queue-picks.js';
 export { shuffle } from './shuffle.js';
 export {
   agreedAdvancingPlayer,
   bracketRounds,
-  byesSendingOn,
   dependentBracketPlaces,
   firstBracketRound,
   nextBracketRound,
   singleEliminationRoundCount,
-  singleEliminationStandings,
 } from './single-elimination.js';
 export type {
   BracketResult,
@@ -46,12 +47,7 @@ export type {
   RoundAndBracketPlace,
 } from './single-elimination.js';
 export { MAX_PLAYERS, startProblem } from './start.js';
-export {
-  SWISS_ROUND_CAP,
-  pairSwissRound,
-  swissRoundCount,
-  swissStandings,
-} from './swiss.js';
+export { SWISS_ROUND_CAP, pairSwissRound } from './swiss.js';
 export type { SwissRoundOption } from './swiss.js';
 export {
   GAME_SCORES,
@@ -59,11 +55,8 @@ export {
   droppedPlayers,
   placeIn,
   reportProblem,
-  roundByes,
   roundCompletion,
   roundRobinMatches,
-  standings,
-  trophyHolders,
 } from './tournament.js';
 export type {
   MatchOutcome,
@@ -71,6 +64,20 @@ export type {
   ScheduledRound,
   TournamentMatch,
 } from './tournament.js';
+export {
+  formatRules,
+  MIN_TOURNAMENT_PLAYERS,
+  tournamentResults,
+  tournamentRoundCount,
+} from './tournament-results.js';
+export type {
+  FormatRules,
+  TournamentFormat,
+  TournamentResults,
+  TournamentSetup,
+  TournamentSoFar,
+  TournamentState,
+} from './tournament-results.js';
 export { trophyHall } from './trophy-hall.js';
 export type { GroupedPoolSource, TrophyHallTournament } from './trophy-hall.js';
 export {

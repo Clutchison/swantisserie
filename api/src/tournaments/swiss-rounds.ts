@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import type { GrantedDrawRequest } from 'contract';
-import { pairSwissRound } from 'engine';
+import { pairSwissRound, tournamentResults } from 'engine';
 import type { Transaction } from '../drafts/draft-shapes.js';
 import { InvalidTournamentRequestError } from './tournament-errors.js';
 import type { RoundSteps } from './round-steps.js';
@@ -12,10 +12,10 @@ import {
   refuseReportedSince,
 } from './tournament-matches.js';
 import {
-  byesOf,
-  TOURNAMENT_VIEW,
-  toTournamentView,
-} from './tournament-view.js';
+  byEntryId,
+  TOURNAMENT_SO_FAR,
+  tournamentSoFar,
+} from './tournament-so-far.js';
 
 /**
  * Swiss's round steps: Start pairs round 1 at random; Complete round grants
@@ -67,32 +67,18 @@ export const SWISS_STEPS: RoundSteps = {
 async function pairSwiss(tx: Transaction, tournamentId: string, round: number) {
   const row = await tx.tournament.findUniqueOrThrow({
     where: { id: tournamentId },
-    select: TOURNAMENT_VIEW,
+    select: TOURNAMENT_SO_FAR,
   });
-  // The view's standings name players by user id; matches are made between entries.
-  const view = toTournamentView(row);
-  const entryOfUser = new Map(
-    row.entries.map((entry) => [entry.player.userId, entry.id]),
-  );
-  const entry = (userId: string) => entryOfUser.get(userId)!;
+  // By entry id, as matches are made between entries.
+  const soFar = tournamentSoFar(row, byEntryId);
   const { matches, bye } = pairSwissRound({
-    standings: view.standings,
-    pastMatches: view.rounds.flatMap((past) =>
-      past.matches.map((match) => match.players),
-    ),
-    pastByes: byesOf(view.rounds),
-    dropped: view.entries
-      .filter((entry) => entry.dropped)
-      .map((entry) => entry.playerId),
+    standings: tournamentResults(row, soFar).standings,
+    pastMatches: soFar.matches.map((match) => match.players),
+    pastByes: soFar.byes.flatMap((round) => round.byes),
+    dropped: soFar.dropped,
     rngSeed: randomInt(2 ** 31),
   });
-  await createRounds(tx, tournamentId, [
-    {
-      round,
-      matches: matches.map(([a, b]) => [entry(a), entry(b)]),
-      bye: bye && entry(bye),
-    },
-  ]);
+  await createRounds(tx, tournamentId, [{ round, matches, bye }]);
 }
 
 /**

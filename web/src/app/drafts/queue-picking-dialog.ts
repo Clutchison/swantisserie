@@ -8,14 +8,27 @@ import {
   Injector,
   input,
   linkedSignal,
-  signal,
   untracked,
 } from '@angular/core';
-import { Changes, ChangeStatus, FocusKey, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  Changes,
+  ChangeStatus,
+  failurePlaces,
+  FocusKey,
+  SendsChange,
+} from '../changes';
 import { settled } from '../reread';
 import { DraftStore } from './draft-store';
-import { cardsNoun, changeFailure, QUEUE_CHANGE_FAILED, queueStateChangeName } from './drafts';
+import { cardsNoun, QUEUE_CHANGE_FAILED, queueStateChangeName } from './drafts';
 import { QueueApi } from './queue-api';
+
+/**
+ * Where a confirm's failure shows: above the cards, for cards refused as the
+ * queue would now pick others; any other failure the Queue pane says, as the
+ * dialog closes.
+ */
+const PLACES = failurePlaces('confirm');
 
 /** The Set queue picking dialog's heading's id, which names the dialog. */
 export const QUEUE_PICKING_HEADING = 'queue-picking-heading';
@@ -43,7 +56,7 @@ export type QueuePickingResult =
 @Component({
   selector: 'app-queue-picking-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ChangeStatus, FocusKey, SendsChange],
+  imports: [ChangeFailure, ChangeStatus, FocusKey, SendsChange],
   providers: [Changes],
   templateUrl: './queue-picking-dialog.html',
   styleUrls: ['../dialog.scss', './queue-picking-dialog.scss'],
@@ -75,8 +88,7 @@ export class QueuePickingDialog {
    * is, the confirm is marked busy and ignores presses.
    */
   private readonly confirming = this.changes.changing;
-  /** Why the cards last confirmed were refused, if they were. */
-  protected readonly refused = signal<string | null>(null);
+  protected readonly places = PLACES;
   /** Whether the cards may change before they can be confirmed: they are being read again. */
   protected readonly rereading = this.store.rereadingQueuePicks;
   /**
@@ -92,8 +104,17 @@ export class QueuePickingDialog {
     // busy until they settle, keeping focus.
     effect(() => {
       if (!this.rereading()) return;
-      // Sent as a change, so the confirm is marked busy and keeps focus while the cards are re-read.
-      untracked(() => void this.changes.send(() => this.rereadSettled()));
+      // Sent as a change, so the confirm is marked busy and keeps focus while the cards are re-read,
+      // leaving why the cards were refused showing.
+      untracked(
+        () =>
+          void this.changes.make({
+            request: () => this.cardsSettled(),
+            place: PLACES.confirm,
+            clears: [],
+            failure: QUEUE_CHANGE_FAILED,
+          }),
+      );
     });
     // Once the cards settle on none, with the confirm no longer busy, there is
     // nothing to confirm. Should a refusal's re-read settle on none, the
@@ -117,13 +138,17 @@ export class QueuePickingDialog {
 
   /**
    * Sets the queue queue picking with the cards named, and closes, unless
-   * they were refused: then the confirm stays busy, keeping focus, until the
-   * cards are read again.
+   * they were refused as the queue would now pick others: then it says why,
+   * and the confirm stays busy, keeping focus, until the cards are read
+   * again. Any other failure closes it, for the Queue pane to say; a refusal
+   * catches up the draft.
    */
-  protected confirm() {
-    return this.changes.send(async () => {
-      this.refused.set(null);
-      try {
+  protected async confirm() {
+    // `make` would ignore the press too, but answer as if it failed, which would close the dialog.
+    if (this.confirming()) return;
+    let picksChanged = false;
+    const made = await this.changes.make({
+      request: async () => {
         await this.store.changeQueue(
           this.queueApi.setQueuePicking(
             this.store.id(),
@@ -131,23 +156,28 @@ export class QueuePickingDialog {
           ),
         );
         this.dialogRef.close({ outcome: 'made' });
-      } catch (err) {
-        if (!this.store.caughtUpOnQueuePicks(err)) {
-          this.dialogRef.close({
-            outcome: 'failed',
-            message: changeFailure(err, QUEUE_CHANGE_FAILED),
-          });
-          return;
-        }
-        this.refused.set(changeFailure(err, QUEUE_CHANGE_FAILED));
+      },
+      place: PLACES.confirm,
+      failure: QUEUE_CHANGE_FAILED,
+      reread: async (refusal) => {
+        picksChanged = this.store.caughtUpOnQueuePicks(refusal);
+        if (!picksChanged) return this.store.catchUp();
         this.askedBeforeReread.set(true);
-        await this.rereadSettled();
-      }
+        await this.cardsSettled();
+      },
     });
+    if (made || picksChanged) return;
+    this.dialogRef.close({ outcome: 'failed', message: this.changes.failureAt(PLACES.confirm)! });
   }
 
-  /** Answers once the cards are no longer being read again, or the dialog has closed. */
-  private rereadSettled() {
-    return settled(this.rereading, this.injector);
+  /**
+   * Answers once the cards are no longer being read again, or the dialog has
+   * closed. Should they have settled on cards, those are what is asked, none
+   * of them confirmed yet; this says so at once, before anything else can
+   * change them, such as an undo.
+   */
+  private async cardsSettled() {
+    await settled(this.rereading, this.injector);
+    if (this.picks().length > 0) this.askedBeforeReread.set(false);
   }
 }

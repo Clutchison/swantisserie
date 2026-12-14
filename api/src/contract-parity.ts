@@ -21,6 +21,8 @@ import type {
   QueueLoss as EngineQueueLoss,
   StealBehavior as EngineStealBehavior,
   SwissRoundOption as EngineSwissRoundOption,
+  TournamentFormat as EngineTournamentFormat,
+  TournamentState as EngineTournamentState,
   TurnDraftState,
 } from 'engine';
 import type { STORED_POOL_SOURCE_KIND } from './drafts/pool-source.js';
@@ -61,6 +63,8 @@ export type ContractMatchesSchema = [
   Expect<Same<EngineQueueLoss, Schema.QueueLoss>>,
   Expect<Same<TournamentFormat, Schema.TournamentFormat>>,
   Expect<Same<TournamentState, Schema.TournamentState>>,
+  Expect<Same<EngineTournamentFormat, Schema.TournamentFormat>>,
+  Expect<Same<EngineTournamentState, Schema.TournamentState>>,
   Expect<Same<SwissRoundOption, Schema.SwissRoundOption>>,
   Expect<Same<EngineSwissRoundOption, Schema.SwissRoundOption>>,
   Expect<Same<MatchOutcomeView['kind'], Schema.MatchOutcomeKind>>,

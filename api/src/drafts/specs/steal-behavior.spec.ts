@@ -549,11 +549,11 @@ describe('steal behavior', () => {
 
     it('still puts back a long queue that a pick made before pause queue cleared in its original order, after one of its cards was queued again and the notice dismissed', async () => {
       // Guards the taken-out cards' `orderBy: { position: 'asc' }` in
-      // queue-effects.ts. Without it they come back in storage order, which
-      // only changes once their rows fill a storage page, so that queuing one
-      // again moves its row after the others: hence 60 cards. A schema or
-      // PGlite change could quietly stop this killing that mutant; a later
-      // Stryker run would show it.
+      // pick-effects.ts (`undoPickEffects`). Without it they come back in
+      // storage order, which only changes once their rows fill a storage page,
+      // so that queuing one again moves its row after the others: hence 60
+      // cards. A schema or PGlite change could quietly stop this killing that
+      // mutant; a later Stryker run would show it.
       const cards = Array.from(
         { length: 60 },
         (_, i) => `Card ${String(i).padStart(2, '0')}`,

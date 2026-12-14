@@ -39,6 +39,7 @@ import {
 } from './harness';
 import { viewOn } from './screen-harness';
 import {
+  alertIn,
   carol,
   emptyStatusIn,
   openDialog,
@@ -470,6 +471,49 @@ describe('pool tab', () => {
         });
 
         expect(button(await openDetail(fixture, page, 0), 'Add to queue')).toBeDefined();
+      });
+
+      const removeFailed = "Couldn't remove the card from your queue. Try again in a moment.";
+      const pickFailed = "Couldn't make the pick. Try again in a moment.";
+      const sentPick = () => http.expectOne({ url: '/api/drafts/draft-1/picks', method: 'POST' });
+
+      it('keeps a failed removal’s Queue note while a pick is on its way', async () => {
+        const { fixture, page } = await openDraft(completeSnapshot, drafting({ turn: yourTurn }), {
+          cards: [shivan],
+          queue: queueOf({ cards: [queued(shivan)] }),
+        });
+        const detail = await openDetail(fixture, page, 0);
+        button(detail, 'Remove from queue')!.click();
+        http.expectOne('/api/drafts/draft-1/queue/shivan-card').flush(null, serverError);
+        await flushQueue(queueOf({ cards: [queued(shivan)] }));
+        await vi.waitFor(() =>
+          expect(text(statusIn(detail, { name: QUEUE_NOTE })!)).toBe(removeFailed),
+        );
+
+        button(detail, 'Pick')!.click();
+        const pick = sentPick();
+        await fixture.whenStable();
+
+        expect(text(statusIn(detail, { name: QUEUE_NOTE })!)).toBe(removeFailed);
+        pick.flush(null, serverError);
+      });
+
+      it('keeps a failed pick’s note while a removal is on its way', async () => {
+        const { fixture, page } = await openDraft(completeSnapshot, drafting({ turn: yourTurn }), {
+          cards: [shivan],
+          queue: queueOf({ cards: [queued(shivan)] }),
+        });
+        const detail = await openDetail(fixture, page, 0);
+        button(detail, 'Pick')!.click();
+        sentPick().flush(null, serverError);
+        await vi.waitFor(() => expect(alertIn(detail)?.textContent).toContain(pickFailed));
+
+        button(detail, 'Remove from queue')!.click();
+        const removal = http.expectOne('/api/drafts/draft-1/queue/shivan-card');
+        await fixture.whenStable();
+
+        expect(alertIn(detail)?.textContent).toContain(pickFailed);
+        removal.flush(EMPTY_QUEUE);
       });
 
       it('still offers to remove a queued card', async () => {

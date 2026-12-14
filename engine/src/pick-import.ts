@@ -1,7 +1,13 @@
 import { frontFace } from './card-faces.js';
 import type { Pool } from './copies.js';
 import type { DraftSize } from './draft-size.js';
-import { type PickEffects, queuesAfterPick, type SeatQueue } from './queue.js';
+import {
+  applyPick,
+  type PickEffects,
+  type QueuedCopy,
+  type SeatQueue,
+  type TurnState,
+} from './queue.js';
 import {
   currentTurn,
   picksPerTurn,
@@ -303,26 +309,21 @@ export function readPickImport(
 /**
  * What each of `picks`, a pick import's picks in pick order, does to every
  * queue, as a cascade gives its picks' effects: `seats` are each seat's
- * queue state before the import, indexed by seat. Each pick changes them,
- * as `queuesAfterPick` says, before the next, so a copy swapped into a
- * queue keeps the plan board of the one picked, and a later pick of it
- * lands there. Cards are pool card ids, as in `pool`.
+ * queue state before the import, indexed by seat. Each pick is applied, as
+ * `applyPick` says, to the turn state the picks before it left, so a copy
+ * swapped into a queue keeps the plan board of the one picked, and a later
+ * pick of it lands there. Each queued row keeps the fields the caller's row
+ * carries. Cards are pool card ids, as in `pool`.
  */
-export function pickImportEffects(
+export function pickImportEffects<Row extends QueuedCopy = QueuedCopy>(
   picks: readonly ImportedPick[],
-  seats: readonly SeatQueue[],
+  seats: readonly SeatQueue<Row>[],
   pool: Pool,
-): PickEffects[] {
-  const picked: string[] = [];
-  let queues: readonly SeatQueue[] = seats;
+): PickEffects<Row>[] {
+  let state: TurnState<Row> = { queues: seats, picked: [] };
   return picks.map(({ seat, poolCardId }) => {
-    const pick = { seat, card: poolCardId };
-    const effects = {
-      pick,
-      ...queuesAfterPick(pick, queues, { pool, picked }),
-    };
-    queues = effects.queues;
-    picked.push(poolCardId);
-    return effects;
+    const applied = applyPick(state, { seat, card: poolCardId }, pool);
+    state = applied.next;
+    return applied.effects;
   });
 }

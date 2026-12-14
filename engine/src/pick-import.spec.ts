@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pickImportEffects, readPickImport } from './pick-import.js';
+import { queuedAt } from './queue.fixtures.js';
 
 /** A pool card whose id is its name, in lower case. */
 const card = (name: string) => ({ id: name.toLowerCase(), name });
@@ -558,6 +559,56 @@ describe('pickImportEffects', () => {
       'Sideboard',
       'Mainboard',
       'Mainboard',
+    ]);
+  });
+
+  it('keeps the fields of the caller’s rows in each pick’s queues and taken-out rows', () => {
+    // Seat 1 imports bolt-1, so seat 0 queues bolt-2 in its place, which it
+    // then imports; seat 1 then loses Shock to seat 0's Shock.
+    const effects = pickImportEffects(
+      [
+        { number: 1, seat: 1, poolCardId: 'bolt-1' },
+        { number: 2, seat: 0, poolCardId: 'bolt-2' },
+        { number: 3, seat: 0, poolCardId: 'shock' },
+      ],
+      [
+        {
+          queue: [queuedAt('bolt-1', 2, 'Sideboard'), queuedAt('spike', 5)],
+          stealBehavior: 'PauseQueue',
+          queuePaused: false,
+        },
+        {
+          queue: [queuedAt('shock', 4, 'Sideboard')],
+          stealBehavior: 'PickNext',
+          queuePaused: false,
+        },
+      ],
+      bolts,
+    );
+
+    expect(effects).toMatchObject([
+      {
+        queues: [
+          { queue: [queuedAt('bolt-2', 2, 'Sideboard'), queuedAt('spike', 5)] },
+          { queue: [queuedAt('shock', 4, 'Sideboard')] },
+        ],
+      },
+      {
+        ownCopy: queuedAt('bolt-2', 2, 'Sideboard'),
+        queues: [{ queue: [queuedAt('spike', 5)] }, {}],
+      },
+      {
+        queues: [
+          { queue: [queuedAt('spike', 5)] },
+          {
+            queue: [],
+            lost: {
+              ...queuedAt('shock', 4, 'Sideboard'),
+              queueLoss: 'StayedQueuePicking',
+            },
+          },
+        ],
+      },
     ]);
   });
 });

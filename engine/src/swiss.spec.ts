@@ -8,39 +8,19 @@ import {
 } from './swiss.js';
 import {
   GAME_SCORES,
-  roundByes,
   type RoundBye,
   type RoundMatch,
   type ScheduledRound,
   type Standing,
 } from './tournament.js';
 import {
-  COMPLETE_TOURNAMENT,
   completedThrough,
   grantedDraw,
-  inRound,
   oneCompleteRound,
   placings,
   played,
   unreported,
-  won,
 } from './tournament.fixtures.js';
-
-describe('swissRoundCount', () => {
-  it('plays until there’s a winner: ⌈log₂ joined players⌉ tournament rounds', () => {
-    const counts = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((joined) =>
-      swissRoundCount(joined, 'UntilWinner'),
-    );
-    expect(counts).toEqual([1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4]);
-  });
-
-  it('caps the tournament rounds at 3', () => {
-    const counts = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((joined) =>
-      swissRoundCount(joined, 'CappedAt3'),
-    );
-    expect(counts).toEqual([1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3]);
-  });
-});
 
 /** Standings in the order given, each player on the match points given, ranks shared by equal points. */
 function standingsOf(...entries: [string, number][]): SwissStanding[] {
@@ -364,62 +344,6 @@ describe('pairSwissRound', () => {
 });
 
 describe('swissStandings', () => {
-  describe('over tournament rounds', () => {
-    // Round 1: a beat b, c had a bye. Round 2: c beat a, b had a bye.
-    const matches = [
-      ...inRound(1, won('a', 'b')),
-      ...inRound(2, won('c', 'a')),
-    ];
-    const byes = [...roundByes(1, ['c']), ...roundByes(2, ['b'])];
-    const points = (standings: Standing[]) =>
-      Object.fromEntries(standings.map((s) => [s.playerId, s.matchPoints]));
-
-    it('counts only the completed tournament rounds', () => {
-      const ranked = swissStandings(
-        ['a', 'b', 'c'],
-        matches,
-        byes,
-        completedThrough(1),
-      );
-      expect(points(ranked)).toEqual({ a: 3, b: 0, c: 3 });
-    });
-
-    it('counts every tournament round once the tournament is complete', () => {
-      const ranked = swissStandings(
-        ['a', 'b', 'c'],
-        matches,
-        byes,
-        COMPLETE_TOURNAMENT,
-      );
-      expect(points(ranked)).toEqual({ a: 3, b: 3, c: 6 });
-    });
-
-    it('lists every player level until tournament round 1 is completed', () => {
-      const ranked = swissStandings(
-        ['a', 'b', 'c'],
-        matches,
-        byes,
-        completedThrough(0),
-      );
-      expect(placings(ranked)).toEqual([
-        ['a', 1],
-        ['b', 1],
-        ['c', 1],
-      ]);
-      expect(points(ranked)).toEqual({ a: 0, b: 0, c: 0 });
-    });
-
-    it('leaves out a bye in a tournament round not yet completed', () => {
-      const [b] = swissStandings(
-        ['b'],
-        [],
-        roundByes(2, ['b']),
-        completedThrough(1),
-      );
-      expect(b).toMatchObject({ matchPoints: 0, games: { won: 0 } });
-    });
-  });
-
   it('counts a bye as a 2–0 win', () => {
     // a and c are level on opponents' match-win % (33%, floored), and c's
     // bye gives the better game-win %.

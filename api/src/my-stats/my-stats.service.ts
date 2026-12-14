@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { MyStatsView, TournamentView } from 'contract';
+import type { MyStatsView } from 'contract';
 import { myStats, type StatsTournament } from 'engine';
 import { DraftAccess, type DraftViewer } from '../drafts/draft-access.js';
 import { toNamedPoolSource } from '../drafts/pool-source.js';
@@ -10,7 +10,6 @@ import {
   readTournamentsThatCount,
   type CompleteTournament,
 } from '../tournaments/complete-tournaments.js';
-import { toTournamentMatch } from '../tournaments/tournament-view.js';
 
 /** A complete tournament as My stats reads it, with the draft its result names. */
 type StatsRead = StatsTournament & { complete: CompleteTournament };
@@ -49,7 +48,7 @@ export class MyStatsService {
         draftId: complete.draftId,
         draftName: complete.draft.name,
         poolSource: toNamedPoolSource(complete.draft.poolSource, setNames),
-        completedAt: complete.view.completedAt,
+        completedAt: complete.completedAt,
         ...result,
       })),
     };
@@ -58,19 +57,6 @@ export class MyStatsService {
 
 /** The complete tournament as My stats reads it, carrying it along for its result. */
 function toStatsRead(complete: CompleteTournament): StatsRead {
-  return { ...toStatsTournament(complete.view), complete };
-}
-
-/**
- * The complete tournament `view` as the engine's My stats read it: its
- * final standings, its matches without its byes, and its trophy holders.
- */
-function toStatsTournament(view: TournamentView): StatsTournament {
-  return {
-    standings: view.standings,
-    matches: view.rounds
-      .flatMap((round) => round.matches)
-      .map(toTournamentMatch),
-    trophyHolders: view.trophyHolders,
-  };
+  const { standings, matches, trophyHolders } = complete;
+  return { standings, matches, trophyHolders, complete };
 }

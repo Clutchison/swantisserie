@@ -1,10 +1,4 @@
 <app-change-status />
-<!-- A failed change's message, where it shows: nothing for none. -->
-<ng-template #failure let-message>
-  @if (message) {
-    <p class="error" role="alert">{{ message }}</p>
-  }
-</ng-template>
 <!-- A move button's icon: off the mainboard is minus, onto it is plus. -->
 <ng-template #moveIcon let-planBoard>
   @if (planBoard.other === 'Sideboard') {
@@ -58,7 +52,7 @@
   }
 </div>
 <!-- A failed Dismiss shows after the notice's region, outside it, so it is said as an alert. -->
-<ng-container *ngTemplateOutlet="failure; context: { $implicit: errorAt('readyNotice') }" />
+<p *appChangeFailure="places.readyNotice"></p>
 <div role="status" aria-label="Sideboard over Arena’s cap">
   @if (sideboardOverArenaCap(); as over) {
     <div class="notice">
@@ -133,7 +127,7 @@
   <app-export-buttons />
 </div>
 <!-- A failure from a drag and drop, or from a row that has since left its plan board. -->
-<ng-container *ngTemplateOutlet="failure; context: { $implicit: errorAt('tools') }" />
+<p *appChangeFailure="places.tools"></p>
 <!-- A card dragged onto the other plan board moves there: in the wide stacks layout, or the list on desktop. In the wide stacks layout, one dragged onto another mainboard stack is a stack move into it. In stacks mode every stack is as wide as the others; the plan boards sit side by side where there's room, and narrower, they are one strip that scrolls sideways, the mainboard's stacks then the sideboard's. -->
 <div
   #stacksArea
@@ -301,12 +295,7 @@
                           </button>
                         }
                       </div>
-                      <ng-container
-                        *ngTemplateOutlet="
-                          failure;
-                          context: { $implicit: errorInRow(planBoard.name, card) }
-                        "
-                      />
+                      <p *appChangeFailure="moveKey(planBoard.name, card)"></p>
                     </li>
                   }
                 </ul>
@@ -380,12 +369,8 @@
                     </button>
                   }
                 </span>
-                <ng-container
-                  *ngTemplateOutlet="
-                    failure;
-                    context: { $implicit: errorInRow(planBoard.name, line) }
-                  "
-                />
+                <p *appChangeFailure="moveKey(planBoard.name, line)"></p>
+                <p *appChangeFailure="removeKey(planBoard.name, line)"></p>
               </li>
             } @empty {
               <li class="empty">

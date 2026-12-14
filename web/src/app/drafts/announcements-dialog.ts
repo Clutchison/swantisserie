@@ -11,7 +11,7 @@ import {
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import type { DraftView, WebhookChoiceRequest, WebhookView } from 'contract';
 import { DraftStore } from './draft-store';
-import { isRefusal } from './drafts';
+import { isRefusal } from '../changes';
 
 /** The Announcements dialog's heading's id, which names the dialog. */
 export const ANNOUNCEMENTS_HEADING = 'announcements-heading';
@@ -67,7 +67,7 @@ export class AnnouncementsDialog {
     });
     // No change is offered while there's no list to choose from. While one saves, the choice
     // stays focusable, marked busy: a choice made meanwhile is saved once that one settles.
-    // It isn't `appSendsChange` under a `Changes`, whose `send` ignores a press while one is
+    // It isn't `appSendsChange` under a `Changes`, whose `make` ignores a press while one is
     // in flight: a select can't ignore a change, so the latest choice is kept instead (#939).
     effect(() => {
       if (this.webhooksFailed()) this.choice.disable();

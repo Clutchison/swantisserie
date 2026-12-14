@@ -1,7 +1,7 @@
 <div class="dialog">
   <h3 [id]="headingId">Send feedback</h3>
   <app-change-status />
-  @if (status() === 'Sent') {
+  @if (sent()) {
     <div class="dialog-body">
       <p [id]="thanksId">Thanks, your feedback was sent</p>
     </div>
@@ -30,9 +30,7 @@
         [value]="message()"
         (input)="message.set(field.value)"
       ></textarea>
-      @if (status() === 'Failed') {
-        <p class="error" role="alert">Couldn't send your feedback. Try again.</p>
-      }
+      <p *appChangeFailure="places.form"></p>
     </form>
     <div class="dialog-actions">
       <button class="button secondary" type="button" (click)="close()">Cancel</button>

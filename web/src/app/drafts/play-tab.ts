@@ -15,24 +15,30 @@ import {
   SWISS_ROUND_OPTIONS,
   TOURNAMENT_FORMATS,
   type CompleteRoundRequest,
-  type DraftView,
   type ReopenRoundView,
   type MatchView,
-  MIN_TOURNAMENT_PLAYERS,
   type SwissRoundOption,
   type TournamentFormat,
   type TournamentSetupRequest,
 } from 'contract';
-import type { Observable } from 'rxjs';
+import { MIN_TOURNAMENT_PLAYERS } from 'engine';
 import { DialogShell } from '../dialog-shell';
 import { formatName, summaryOf, SWISS_ROUND_OPTION_NAMES } from './tournament-format-names';
 import { Questions, type Question } from '../question-dialog';
 import { LoadingAnimation } from '../loading/loading-animation';
-import { ChangeStatus, Changes, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  ChangeStatus,
+  Changes,
+  failurePlace,
+  failurePlaces,
+  SendsChange,
+  type FailurePlace,
+} from '../changes';
 import { COMPLETE_ROUND_HEADING, CompleteRoundDialog } from './complete-round-dialog';
 import { DeckLockReminder } from './deck-lock-reminder';
 import { DraftStore } from './draft-store';
-import { changeFailure, isRefusal } from './drafts';
+import { draftChange, type DraftChange } from './draft-changes';
 import { PlayerAvatar } from './player-avatar';
 import { TournamentApi } from './tournament-api';
 import { TournamentProgress } from './tournament-progress';
@@ -72,28 +78,30 @@ const START_DETAILS: Record<TournamentFormat, string> = {
 type RowList = 'joined' | 'players';
 
 /**
- * A section of the tab where a failed change is explained, directly after
- * the controls that made it: the registration row, the action rows during
- * play, Your matches or the results; or the foot, for setup and for a
- * failure whose section the tab no longer shows.
+ * The sections of the tab where a failed change is explained, directly
+ * after the controls that made it: the registration row, the action rows
+ * during play, Your matches or the results; or the foot, for setup and for
+ * a failure whose section the tab no longer shows.
  */
-type SectionPlace = 'registration' | 'actions' | 'yourMatches' | 'results' | 'foot';
+const SECTIONS = failurePlaces('registration', 'actions', 'yourMatches', 'results', 'foot');
 
-/** A player's row in one of the tab's lists, where a failure from that row's buttons is explained. */
-interface RowPlace {
-  list: RowList;
-  playerId: string;
-}
+/** A section of the tab where a failed change is explained. */
+type Section = keyof typeof SECTIONS;
+
+/** Whether `place` is one of the tab's sections, not a player's row. */
+const isSection = (place: FailurePlace): place is FailurePlace & Section =>
+  Object.hasOwn(SECTIONS, place);
 
 /**
- * Where a failed change is explained: a section, or a player's row. A row
- * the tab no longer shows falls back to the registration row or the action
- * rows, whichever shows, else the foot.
+ * The place in the row of the player `playerId` in `list`, where a failure
+ * from that row's buttons is explained. A row the tab no longer shows
+ * falls back to the registration row or the action rows, whichever shows,
+ * else the foot.
  */
-type ErrorPlace = SectionPlace | RowPlace;
+const rowPlace = (list: RowList, playerId: string) => failurePlace(`${list} ${playerId}`);
 
 /** Where a row's failure shows once the tab no longer shows that row, in order of preference. */
-const ROW_FALLBACKS: SectionPlace[] = ['registration', 'actions'];
+const ROW_FALLBACKS: Section[] = ['registration', 'actions'];
 
 /**
  * The Play tab of a complete draft: the setup form for organizers
@@ -113,6 +121,7 @@ const ROW_FALLBACKS: SectionPlace[] = ['registration', 'actions'];
 @Component({
   selector: 'app-play-tab',
   imports: [
+    ChangeFailure,
     ChangeStatus,
     DeckLockReminder,
     LoadingAnimation,
@@ -156,8 +165,9 @@ export class PlayTab {
   );
   /** The format and round count, summed up; read only once the tournament has loaded. */
   protected readonly summary = computed(() => summaryOf(this.tournament()!));
-  /** The latest change's failure, if it failed, and where it is explained; only one shows at a time. */
-  protected readonly error = signal<{ message: string; place: ErrorPlace } | null>(null);
+  /** Where a failed change is explained: a section, or a player's row (`rowPlace`); only one shows at a time. */
+  protected readonly sections = SECTIONS;
+  protected readonly rowPlace = rowPlace;
 
   /** Whether the draft has a tournament; before then organizers see the setup form. */
   protected readonly setUp = computed(() => !!this.draft().tournament);
@@ -280,7 +290,7 @@ export class PlayTab {
   /**
    * Whether the tab shows the tournament played or complete, with its
    * results; not before setup, while loading, or in registration. The
-   * template shows the results section by it, and `errorPlace` places
+   * template shows the results section by it, and `shownAt` places
    * failures by it, so the two can't disagree.
    */
   protected readonly showsResults = computed(
@@ -299,17 +309,16 @@ export class PlayTab {
     () => this.setUp() && !this.read.missing() && !!this.tournament() && !this.showsResults(),
   );
   /**
-   * Where the failure shows: its own place while the tab shows it, else,
-   * for a row, the registration row's or the action rows' place, whichever
-   * the tab shows, else the foot, so it is never lost.
+   * Where a failure from `place` shows now: its own place while the tab
+   * shows it, else, for a row, the registration row's or the action rows'
+   * place, whichever the tab shows, else the foot, so it is never lost.
    */
-  private readonly errorPlace = computed((): ErrorPlace | null => {
-    const place = this.error()?.place;
-    if (!place) return null;
-    if (typeof place === 'string') return this.showsSection(place) ? place : 'foot';
+  private readonly shownAt = (place: FailurePlace): FailurePlace => {
+    if (isSection(place)) return this.showsSection(place) ? place : SECTIONS.foot;
     if (this.showsRow(place)) return place;
-    return ROW_FALLBACKS.find((fallback) => this.showsSection(fallback)) ?? 'foot';
-  });
+    const fallback = ROW_FALLBACKS.find((section) => this.showsSection(section));
+    return fallback ? SECTIONS[fallback] : SECTIONS.foot;
+  };
   /** The signed-in player's matches their own matches show: all of them in round robin, else "Your match"'s, if any. */
   protected readonly ownMatches = computed((): OwnMatch[] => {
     if (this.roundRobin()) return this.mine();
@@ -343,24 +352,27 @@ export class PlayTab {
       format === 'Swiss'
         ? { format, swissRoundOption: this.swissRoundOption(), publicDecklists }
         : { format, publicDecklists };
-    return this.send(() => this.api.setUp(this.draft().id, setup), {
+    return this.send({
+      request: () => this.api.setUp(this.draft().id, setup),
       failure: "Couldn't set up the tournament. Try again in a moment.",
     });
   }
 
   protected join() {
-    return this.send(() => this.api.join(this.draft().id), {
+    return this.send({
+      request: () => this.api.join(this.draft().id),
       failure: "Couldn't join the tournament. Try again in a moment.",
       keep: ['leave'],
-      place: 'registration',
+      place: SECTIONS.registration,
     });
   }
 
   protected leave(playerId: string) {
-    return this.send(() => this.api.removeEntry(this.draft().id, playerId), {
+    return this.send({
+      request: () => this.api.removeEntry(this.draft().id, playerId),
       failure: "Couldn't leave the tournament. Try again in a moment.",
       keep: ['join'],
-      place: 'registration',
+      place: SECTIONS.registration,
     });
   }
 
@@ -370,33 +382,35 @@ export class PlayTab {
    * this page didn't see it, so I'm ready shows as the api now allows it.
    */
   protected toggleReady() {
-    return this.send(() => this.api.setReady(this.draft().id, !this.ownReady()), {
+    return this.send({
+      request: () => this.api.setReady(this.draft().id, !this.ownReady()),
       failure: "Couldn't change whether you're ready. Try again in a moment.",
-      refused: () => this.store.rereadTournament(),
-      place: 'registration',
+      reread: () => this.store.rereadTournament(),
+      place: SECTIONS.registration,
     });
   }
 
   protected remove(playerId: string) {
-    return this.send(() => this.api.removeEntry(this.draft().id, playerId), {
+    return this.send({
+      request: () => this.api.removeEntry(this.draft().id, playerId),
       failure: "Couldn't remove the player. Try again in a moment.",
-      place: { list: 'joined', playerId },
+      place: rowPlace('joined', playerId),
     });
   }
 
   /** Starts the tournament, once the organizer goes ahead. */
   protected start() {
-    return this.send(
-      async () =>
-        (await this.ask({
+    return this.send({
+      ask: () =>
+        this.ask({
           question: 'Start the tournament?',
           detail: START_DETAILS[this.tournament()!.format],
           action: 'Start',
-        }))
-          ? this.api.start(this.draft().id)
-          : undefined,
-      { failure: "Couldn't start the tournament. Try again in a moment.", place: 'registration' },
-    );
+        }),
+      request: () => this.api.start(this.draft().id),
+      failure: "Couldn't start the tournament. Try again in a moment.",
+      place: SECTIONS.registration,
+    });
   }
 
   /**
@@ -405,78 +419,73 @@ export class PlayTab {
    */
   protected report({ match, opponent, score, asked }: OwnReport) {
     const games = inMatchOrder(match, this.ownId()!, score);
-    return this.send(
-      async () =>
+    return this.send({
+      ask: () =>
         asked ||
-        (await this.ask({
+        this.ask({
           question: reportQuestion(score, opponent),
           detail: REPORT_DETAIL,
           action: 'Report',
-        }))
-          ? this.api.report(this.draft().id, match.id, games)
-          : undefined,
-      { failure: "Couldn't report the match. Try again in a moment.", place: 'yourMatches' },
-    );
+        }),
+      request: () => this.api.report(this.draft().id, match.id, games),
+      failure: "Couldn't report the match. Try again in a moment.",
+      place: SECTIONS.yourMatches,
+    });
   }
 
   /** Drops the signed-in player from the tournament, once they go ahead. */
   protected dropSelf() {
-    return this.send(
-      async () =>
-        (await this.ask({
+    return this.send({
+      ask: () =>
+        this.ask({
           question: 'Drop from the tournament?',
           detail:
             'Your unplayed matches become forfeits, and only an organizer can reinstate you. Your deck stays locked until the tournament is complete or cancelled.',
           action: 'Drop',
-        }))
-          ? this.api.drop(this.draft().id, this.ownId()!)
-          : undefined,
-      { failure: "Couldn't drop from the tournament. Try again in a moment.", place: 'actions' },
-    );
+        }),
+      request: () => this.api.drop(this.draft().id, this.ownId()!),
+      failure: "Couldn't drop from the tournament. Try again in a moment.",
+      place: SECTIONS.actions,
+    });
   }
 
   /** Drops the player `playerId`, named `name`, once the organizer goes ahead. */
   protected drop(playerId: string, name: string) {
-    return this.send(
-      async () =>
-        (await this.ask({
+    return this.send({
+      ask: () =>
+        this.ask({
           question: `Drop ${name} from the tournament?`,
           detail: 'Their unplayed matches become forfeits.',
           action: 'Drop',
-        }))
-          ? this.api.drop(this.draft().id, playerId)
-          : undefined,
-      {
-        failure: "Couldn't drop the player. Try again in a moment.",
-        place: { list: 'players', playerId },
-      },
-    );
+        }),
+      request: () => this.api.drop(this.draft().id, playerId),
+      failure: "Couldn't drop the player. Try again in a moment.",
+      place: rowPlace('players', playerId),
+    });
   }
 
   /** Reinstates the dropped player `playerId`; for organizers. */
   protected reinstate(playerId: string) {
-    return this.send(() => this.api.reinstate(this.draft().id, playerId), {
+    return this.send({
+      request: () => this.api.reinstate(this.draft().id, playerId),
       failure: "Couldn't reinstate the player. Try again in a moment.",
-      place: { list: 'players', playerId },
+      place: rowPlace('players', playerId),
     });
   }
 
   /** Completes the tournament, once the organizer goes ahead. */
   protected complete() {
-    return this.send(
-      async () =>
-        (await this.ask({
+    return this.send({
+      ask: () =>
+        this.ask({
           question: 'Complete the tournament?',
           detail: 'Its unreported matches become granted draws, and the trophy is awarded.',
           action: 'Complete tournament',
-        }))
-          ? this.api.complete(this.draft().id)
-          : undefined,
-      {
-        failure: "Couldn't complete the tournament. Try again in a moment.",
-        place: 'actions',
-      },
-    );
+        }),
+      request: () => this.api.complete(this.draft().id),
+      failure: "Couldn't complete the tournament. Try again in a moment.",
+      place: SECTIONS.actions,
+    });
   }
 
   /**
@@ -503,9 +512,10 @@ export class PlayTab {
 
   /** Completes the tournament's current tournament round as the Complete round dialog chose. */
   private completeRound(request: CompleteRoundRequest) {
-    return this.send(() => this.api.completeRound(this.draft().id, request), {
+    return this.send({
+      request: () => this.api.completeRound(this.draft().id, request),
       failure: "Couldn't complete the tournament round. Try again in a moment.",
-      place: 'actions',
+      place: SECTIONS.actions,
     });
   }
 
@@ -521,31 +531,32 @@ export class PlayTab {
       action: 'Cancel tournament',
       dismiss: 'Keep tournament',
     };
-    return this.send(
-      async () => ((await this.ask(question)) ? this.api.cancel(this.draft().id) : undefined),
-      {
-        failure: "Couldn't cancel the tournament. Try again in a moment.",
-        keep: ['set-up'],
-        // By the row it was pressed in: the action rows during play, else the registration row.
-        place: playing ? 'actions' : 'registration',
-      },
-    );
+    return this.send({
+      ask: () => this.ask(question),
+      request: () => this.api.cancel(this.draft().id),
+      failure: "Couldn't cancel the tournament. Try again in a moment.",
+      keep: ['set-up'],
+      // By the row it was pressed in: the action rows during play, else the registration row.
+      place: playing ? SECTIONS.actions : SECTIONS.registration,
+    });
   }
 
   /** Confirms the signed-in player's match `matchId`, pressed at `place`: Your matches or the results. */
-  protected confirmMatch(matchId: string, place: SectionPlace) {
-    return this.send(() => this.api.confirm(this.draft().id, matchId), {
+  protected confirmMatch(matchId: string, place: Section) {
+    return this.send({
+      request: () => this.api.confirm(this.draft().id, matchId),
       failure: "Couldn't confirm the match. Try again in a moment.",
-      place,
+      place: SECTIONS[place],
     });
   }
 
   /** Sets a match's game score, as an organizer reports or corrects it. */
   protected setGameScore({ matchId, games }: SetGameScore) {
-    return this.send(() => this.api.setGameScore(this.draft().id, matchId, games), {
+    return this.send({
+      request: () => this.api.setGameScore(this.draft().id, matchId, games),
       failure: "Couldn't save the match’s game score. Try again in a moment.",
       keep: [`correct ${matchId}`],
-      place: 'results',
+      place: SECTIONS.results,
     });
   }
 
@@ -556,15 +567,13 @@ export class PlayTab {
       detail: after,
       action: 'Clear',
     };
-    return this.send(
-      async () =>
-        (await this.ask(question)) ? this.api.clearGameScore(this.draft().id, matchId) : undefined,
-      {
-        failure: "Couldn't clear the match’s game score. Try again in a moment.",
-        keep: [`correct ${matchId}`],
-        place: 'results',
-      },
-    );
+    return this.send({
+      ask: () => this.ask(question),
+      request: () => this.api.clearGameScore(this.draft().id, matchId),
+      failure: "Couldn't clear the match’s game score. Try again in a moment.",
+      keep: [`correct ${matchId}`],
+      place: SECTIONS.results,
+    });
   }
 
   /**
@@ -578,44 +587,32 @@ export class PlayTab {
       detail: reopenRoundDetail(offered, (id) => this.store.player(id).name),
       action: `Reopen round ${offered.round}`,
     };
-    return this.send(
-      async () => ((await this.ask(question)) ? this.api.reopenRound(this.draft().id) : undefined),
-      {
-        failure: "Couldn't reopen the tournament round. Try again in a moment.",
-        place: 'actions',
-      },
-    );
+    return this.send({
+      ask: () => this.ask(question),
+      request: () => this.api.reopenRound(this.draft().id),
+      failure: "Couldn't reopen the tournament round. Try again in a moment.",
+      place: SECTIONS.actions,
+    });
   }
 
-  /** The failure's message if it shows at `place`, else null. */
-  protected errorAt(place: SectionPlace) {
-    return this.errorPlace() === place ? this.error()!.message : null;
-  }
-
-  /** The failure's message if it shows in the row of `playerId` in `list`, else null. */
-  protected errorInRow(list: RowList, playerId: string) {
-    const place = this.errorPlace();
-    return typeof place === 'object' && place?.list === list && place.playerId === playerId
-      ? this.error()!.message
-      : null;
-  }
-
-  /** Whether the tab shows the section `place`. */
-  private showsSection(place: SectionPlace): boolean {
-    const shown: Record<SectionPlace, boolean> = {
+  /** Whether the tab shows the section `section`. */
+  private showsSection(section: Section): boolean {
+    const shown: Record<Section, boolean> = {
       registration: this.showsRegistration(),
       actions: this.playsOn() || this.organizePlay(),
       yourMatches: this.showsYourMatches(),
       results: this.showsResults(),
       foot: true,
     };
-    return shown[place];
+    return shown[section];
   }
 
   /** Whether the tab shows the row `place`: while its list shows and lists that player. */
-  private showsRow({ list, playerId }: RowPlace): boolean {
-    const listShown = list === 'joined' ? this.showsRegistration() : this.showsResults();
-    return listShown && this.tournament()!.entries.some((entry) => entry.playerId === playerId);
+  private showsRow(place: FailurePlace): boolean {
+    const shows = (list: RowList, listShown: boolean) =>
+      listShown &&
+      this.tournament()!.entries.some((entry) => rowPlace(list, entry.playerId) === place);
+    return shows('joined', this.showsRegistration()) || shows('players', this.showsResults());
   }
 
   /** Asks `question` in the question dialog, and answers whether the viewer goes ahead. */
@@ -624,39 +621,22 @@ export class PlayTab {
   }
 
   /**
-   * Sends a change to the tournament, the request `send` makes, and shows
-   * the draft it answers with, unless another change is in flight; `send`
-   * makes none if the organizer thinks better of it. A refusal's reason, or else `failure`, is shown
-   * at `place`, the foot of the tab unless given (as for setup), if it fails, and `refused`, if any, runs on a refusal.
+   * Sends `change` to the tournament, as `draftChange` sends it, settling
+   * once the page shows the re-read tournament, so focus is put back among
+   * the controls it shows. Its failure is explained at `place`, the foot of
+   * the tab unless given (as for setup), as `shownAt` places it.
    */
-  private send(
-    send: () => Observable<DraftView> | undefined | Promise<Observable<DraftView> | undefined>,
-    {
-      failure,
-      keep,
-      refused,
-      place = 'foot',
-    }: { failure: string; keep?: string[]; refused?: () => void; place?: ErrorPlace },
-  ) {
-    return this.changes.send(
-      async () => {
-        try {
-          const request = await send();
-          if (!request) return;
-          this.error.set(null);
-          await this.store.changeDraft(request);
-          // Settle once the page shows the re-read tournament, so focus is put back among the controls it shows.
-          await this.store.whenTournamentSettled();
-          // Stryker disable next-line BooleanLiteral: Changes.send uses the answer only for an empty status and busyOnceMade, which the Play tab never passes.
-          return true;
-        } catch (err) {
-          if (isRefusal(err)) refused?.();
-          this.error.set({ message: changeFailure(err, failure), place });
-          // Stryker disable next-line BooleanLiteral: Changes.send uses the answer only for an empty status and busyOnceMade, which the Play tab never passes.
-          return false;
-        }
-      },
-      { keep },
+  private send({
+    place = SECTIONS.foot,
+    ...change
+  }: Omit<DraftChange, 'place' | 'fallback' | 'settled'> & { place?: FailurePlace }) {
+    return this.changes.make(
+      draftChange(this.store, {
+        ...change,
+        place,
+        fallback: this.shownAt,
+        settled: () => this.store.whenTournamentSettled(),
+      }),
     );
   }
 }

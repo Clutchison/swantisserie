@@ -26,6 +26,7 @@ import {
   alertIn,
   openQueueHelp,
   flushQueue,
+  flushCatchUp,
   draftClosed,
 } from './harness';
 import { comesBefore } from '../../specs-harness';
@@ -201,6 +202,7 @@ describe('steal behavior', () => {
     expect(comesBefore(alertIn(queue)!, queueList(queue))).toBe(true);
 
     reread.flush(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp();
     await fixture.whenStable();
     expect(pill(queue).textContent).toContain('Pause queue');
   });
@@ -216,6 +218,7 @@ describe('steal behavior', () => {
     pill(queue).click();
     http.expectOne('/api/drafts/draft-1/queue/steal-behavior').flush(...draftClosed);
     await flushQueue(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp();
     await vi.waitFor(() => expect(alertIn(queue)?.textContent).toContain('This draft is closed.'));
 
     expect(comesBefore(pill(queue), alertIn(queue)!)).toBe(true);
