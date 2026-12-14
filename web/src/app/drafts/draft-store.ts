@@ -35,16 +35,9 @@ import {
 } from 'engine';
 import { firstValueFrom, map, type Observable } from 'rxjs';
 import { Auth } from '../auth/auth';
+import { isRefusal } from '../changes';
 import { playerIn, TournamentViewer } from './tournament-viewer';
-import {
-  cardsNoun,
-  EMPTY_PLAN,
-  EMPTY_QUEUE,
-  hasTurn,
-  isRefusal,
-  NO_POWERS,
-  queueStateName,
-} from './drafts';
+import { cardsNoun, EMPTY_PLAN, EMPTY_QUEUE, hasTurn, NO_POWERS, queueStateName } from './drafts';
 import type { ExportPlan } from './export-plan';
 import { type DraftRead, keptRead } from './kept-read';
 import { planBoardCount } from './plan-boards';

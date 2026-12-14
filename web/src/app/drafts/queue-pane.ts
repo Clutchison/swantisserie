@@ -527,7 +527,7 @@ export class QueuePane {
    * it fails, `rollBack` puts back what it showed early, the store re-reads
    * the queue, and the failure shows at `place`. A refused change means the
    * draft has moved on, e.g. a card was lost: the draft is caught up too, so
-   * the pick that moved it shows. Focus is kept as `Changes.send` keeps it,
+   * the pick that moved it shows. Focus is kept as `Changes.make` keeps it,
    * and a change made says `status`. A failure `handles` answers true for
    * is left to it.
    */

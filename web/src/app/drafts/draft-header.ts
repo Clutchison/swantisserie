@@ -64,8 +64,6 @@ export class DraftHeader {
   /** Whether the signed-in user has joined this draft. */
   protected readonly joined = this.store.joined;
 
-  /** A change to the draft is being sent. */
-  readonly changeStarted = output<void>();
   /** The organizer cancelled the draft. */
   readonly cancelled = output<void>();
 
@@ -286,7 +284,6 @@ export class DraftHeader {
           this.injector,
         ),
       request: async () => {
-        this.changeStarted.emit();
         await firstValueFrom(this.http.delete<void>(`/api/drafts/${this.draft().id}`));
         this.cancelled.emit();
       },
@@ -302,12 +299,11 @@ export class DraftHeader {
    * Sends `change` to the draft, as `draftChange` sends it, its failure
    * showing after the header's actions.
    */
-  private send(change: Omit<DraftChange, 'place' | 'started'>) {
+  private send(change: Omit<DraftChange, 'place'>) {
     return this.changes.make(
       draftChange(this.store, {
         ...change,
         place: PLACES.header,
-        started: () => this.changeStarted.emit(),
       }),
     );
   }

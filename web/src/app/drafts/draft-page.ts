@@ -27,7 +27,7 @@ import { DESKTOP_QUERY, hasTurn, matching, setListText } from './drafts';
 import { titleWithTurn } from './turns';
 import { DraftUpdates } from './draft-updates';
 import { ImagePreloader } from './image-preloader';
-import { Changes, SendsChange } from '../changes';
+import { Changes, failurePlaces, SendsChange } from '../changes';
 import { DraftHeader } from './draft-header';
 import { PlayersPanel } from './players-panel';
 import { PicksLeft } from './picks-left';
@@ -89,7 +89,8 @@ export class DraftPage {
   private readonly auth = inject(Auth);
   private readonly updates = inject(DraftUpdates);
   private readonly router = inject(Router);
-  private readonly changes = inject(Changes);
+  protected readonly changes = inject(Changes);
+  protected readonly places = PLACES;
   protected readonly store = inject(DraftStore);
   protected readonly setListText = setListText;
 
@@ -100,7 +101,6 @@ export class DraftPage {
   /** Whether the draft never loaded: a failed re-read keeps the last one, with a note. */
   protected readonly failed = this.store.draft.missing;
   protected readonly retrying = signal(false);
-  protected readonly retryFailed = signal(false);
   /** Whether the draft socket is down, so pushed changes may be missed. */
   protected readonly reconnecting = signal(false);
   /** Whether a re-read failed, so what the page shows may be out of date. */
@@ -279,31 +279,26 @@ export class DraftPage {
   }
 
   /**
-   * Forgets Retry's failure, as a change to the draft is being sent from
-   * the header or the Players panel. Only Retry's: theirs, which their
-   * shared `Changes` holds, each change they send clears as it is sent
-   * (`Changes.make`).
+   * Asks for a failed pool snapshot to start again. Its failure shows in
+   * the snapshot's alert, and a change sent from the header or the Players
+   * panel, which share this `Changes`, clears it.
    */
-  protected forgetRetryFailure() {
-    this.retryFailed.set(false);
-  }
-
-  /** Asks for a failed pool snapshot to start again. */
   protected retry() {
-    return this.changes.send(async () => {
-      this.retrying.set(true);
-      // Retry sends no change through `Changes.make`, so it clears the header's and the Players panel's failures itself.
-      this.changes.clearFailure();
-      this.retryFailed.set(false);
-      try {
-        await this.store.retrySnapshot();
-        return true;
-      } catch {
-        this.retryFailed.set(true);
-        return false;
-      } finally {
-        this.retrying.set(false);
-      }
+    return this.changes.make({
+      request: async () => {
+        this.retrying.set(true);
+        try {
+          await this.store.retrySnapshot();
+        } finally {
+          this.retrying.set(false);
+        }
+      },
+      place: PLACES.retry,
+      failure: "Couldn't restart the snapshot. Try again in a moment.",
+      saysFailureOnRefusal: true,
     });
   }
 }
+
+/** The page's own failure place: Retry's, in the failed snapshot's alert. */
+const PLACES = failurePlaces('retry');

@@ -1,5 +1,6 @@
-import { DestroyRef, effect, type Injector, type Signal, type WritableSignal } from '@angular/core';
+import { DestroyRef, effect, type Injector, type Signal } from '@angular/core';
 import { firstValueFrom, type Observable } from 'rxjs';
+import type { SentChange } from './changes';
 
 /** A resource that can be read afresh, as `httpResource` makes. */
 interface Rereadable {
@@ -21,34 +22,19 @@ export async function reread(resource: Rereadable, injector: Injector) {
 }
 
 /**
- * Saves the change `request` makes, then reads `resource` afresh as
- * `reread` does; answers whether the change was made. The page's `problem`
- * is cleared as it saves, and says what `failure` makes of the error if the
- * change fails, when nothing is read afresh.
+ * The request of a change for `Changes.make` that saves what `request`
+ * sends, then reads `resource` afresh as `reread` does, so the change
+ * settles once the page shows what it did. A failed save reads nothing.
  */
-export async function saveThenReread<Problem>(
-  request: Observable<unknown>,
-  {
-    resource,
-    injector,
-    problem,
-    failure,
-  }: {
-    resource: Rereadable;
-    injector: Injector;
-    problem: WritableSignal<Problem | null>;
-    failure: (err: unknown) => Problem;
-  },
-): Promise<boolean> {
-  problem.set(null);
-  try {
-    await firstValueFrom(request);
-  } catch (err) {
-    problem.set(failure(err));
-    return false;
-  }
-  await reread(resource, injector);
-  return true;
+export function rereadOnceSaved(
+  request: () => Observable<unknown>,
+  resource: Rereadable,
+  injector: Injector,
+): SentChange['request'] {
+  return async () => {
+    await firstValueFrom(request());
+    await reread(resource, injector);
+  };
 }
 
 /** Settles once no load of `resource` is in flight, or the component is gone. */

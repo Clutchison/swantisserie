@@ -55,9 +55,7 @@
                   Mark reviewed
                 </button>
               }
-              @if (problemAt(item); as problem) {
-                <p class="error" role="alert">{{ problem }}</p>
-              }
+              <p *appChangeFailure="itemPlace(item)"></p>
             </li>
           } @empty {
             <li class="empty">

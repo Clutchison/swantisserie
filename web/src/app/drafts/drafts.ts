@@ -1,9 +1,7 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, signal, type Signal } from '@angular/core';
 import type {
   DraftCreationProblem,
   DraftPowersView,
-  DraftRefusal,
   DraftState,
   DraftView,
   PlanView,
@@ -114,30 +112,6 @@ export function hasTurn(draft: DraftView): draft is Extract<DraftView, { state: 
   return isTurnState(draft.state);
 }
 
-/**
- * A 409 from the drafts API; its body, if any, says why. Its `error` is any
- * DraftRefusal code but `not-in-pool`, which comes as a 404.
- */
-export type RefusalResponse = HttpErrorResponse & { error: DraftRefusal | null };
-
-/**
- * Whether the API refused a request because the draft has moved on: whether
- * it answered 409, whatever the code. Any other failure, `not-in-pool`'s
- * 404 included, is not a refusal and shows as a generic failure.
- */
-export function isRefusal(err: unknown): err is RefusalResponse {
-  return err instanceof HttpErrorResponse && err.status === 409;
-}
-
-/**
- * Why a change failed: the API's reason when it refused the change because
- * the draft, queue or plan has moved on, e.g. a card was lost; else `fallback`.
- */
-export function changeFailure(err: unknown, fallback: string): string {
-  // Stryker disable next-line OptionalChaining: the api's 409 always carries a refusal body.
-  return (isRefusal(err) && err.error?.message) || fallback;
-}
-
 /** What a failed change to the players or seats says when the api gives no reason. */
 export const PLAYERS_CHANGE_FAILED = "Couldn't update the players. Try again in a moment.";
 
@@ -145,8 +119,6 @@ export const PLAYERS_CHANGE_FAILED = "Couldn't update the players. Try again in 
 export type DraftChange = Omit<SentChange, 'request'> & {
   /** The request that changes the draft, answering with the draft it made. */
   request: () => Observable<DraftView>;
-  /** Runs as the change is sent, once the viewer has gone ahead. */
-  started?: () => void;
   /** What else to wait for before the change counts as made, once the draft has answered. */
   settled?: () => Promise<unknown>;
 };
@@ -158,12 +130,11 @@ export type DraftChange = Omit<SentChange, 'request'> & {
  */
 export function draftChange(
   store: DraftStore,
-  { request, started, settled, ...change }: DraftChange,
+  { request, settled, ...change }: DraftChange,
 ): SentChange {
   return {
     ...change,
     request: async () => {
-      started?.();
       await store.changeDraft(request());
       await settled?.();
     },

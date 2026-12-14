@@ -7,7 +7,6 @@ import {
   effect,
   inject,
   input,
-  output,
   signal,
   untracked,
 } from '@angular/core';
@@ -23,7 +22,7 @@ import type {
 import { NgTemplateOutlet } from '@angular/common';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { LucideArrowDown, LucideArrowLeft, LucideArrowRight, LucideArrowUp } from '@lucide/angular';
-import { changeFailure, draftChange, hasTurn, PLAYERS_CHANGE_FAILED } from './drafts';
+import { draftChange, hasTurn, PLAYERS_CHANGE_FAILED } from './drafts';
 import { isDoubleTurnRound, turnWords } from './turns';
 import { DraftStore } from './draft-store';
 import {
@@ -91,8 +90,6 @@ export class PlayersPanel {
     return hasTurn(draft) ? draft.turn.playerId : null;
   });
   protected readonly canOrganize = this.store.canOrganize;
-  /** A change to the players or seats, or a pick import, is being sent: the page forgets its own earlier failures. */
-  readonly changeStarted = output<void>();
 
   protected readonly canAddBots = this.store.canAddBots;
   /** A full draft takes no more players: no one joins, and no bot is added. */
@@ -246,7 +243,6 @@ export class PlayersPanel {
     if (!file) return;
     return this.changes.make({
       request: async () => {
-        this.changeStarted.emit();
         this.clearPickImport();
         try {
           const csv = await file.text();
@@ -270,7 +266,7 @@ export class PlayersPanel {
       failure: (err) =>
         fileTooLarge(err)
           ? 'That file is too large to be a sheet of picks.'
-          : changeFailure(err, "Couldn't read the file. Try again in a moment."),
+          : "Couldn't read the file. Try again in a moment.",
       reread: () => this.store.catchUp(),
       handles: fileRefusal,
     });
@@ -280,7 +276,6 @@ export class PlayersPanel {
   protected confirmPickImport({ csv, seats }: PickImportPreview & { csv: string }) {
     return this.changes.make({
       request: async () => {
-        this.changeStarted.emit();
         try {
           this.store.apply(
             await firstValueFrom(
@@ -321,7 +316,7 @@ export class PlayersPanel {
   /**
    * Sends a change to the players or seats, the request `request` makes, as
    * `draftChange` sends it, its failure shown at `place`. Focus is kept as
-   * `Changes.send` keeps it, and a change made says `status`.
+   * `Changes.make` keeps it, and a change made says `status`.
    */
   private changePlayers(
     request: Observable<DraftView>,
@@ -334,7 +329,6 @@ export class PlayersPanel {
         place,
         fallback: this.shownAt,
         failure: PLAYERS_CHANGE_FAILED,
-        started: () => this.changeStarted.emit(),
         ...options,
       }),
     );

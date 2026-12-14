@@ -25,7 +25,7 @@
         <app-picks-left />
       </div>
     </ng-template>
-    <app-draft-header (changeStarted)="forgetRetryFailure()" (cancelled)="leaveCancelled()">
+    <app-draft-header (cancelled)="leaveCancelled()">
       <ng-container *ngTemplateOutlet="backLink" />
     </app-draft-header>
     <!-- The notes a player needs whichever tab is open, each in its own live
@@ -66,11 +66,7 @@
 
     <!-- The Players panel: from the desktop layout, beside the tabs in the lobby and once the draft is closed or complete, and in the Seat strip's popover while it is drafting or frozen; below it, above the tabs, or in the Players sheet from the Seat strip. -->
     <ng-template #playersPanel>
-      <app-players-panel
-        class="players-panel"
-        [alwaysOpen]="playersAlwaysOpen()"
-        (changeStarted)="forgetRetryFailure()"
-      />
+      <app-players-panel class="players-panel" [alwaysOpen]="playersAlwaysOpen()" />
     </ng-template>
     @if (showSeatStrip() && !desktop()) {
       <!-- Below the desktop layout while the draft is drafting or frozen: a row under the header, in the panel's place. -->
@@ -192,8 +188,8 @@
                 <button class="button" type="button" appSendsChange="retry" (click)="retry()">
                   {{ retrying() ? 'Retrying…' : 'Retry' }}
                 </button>
-                @if (retryFailed()) {
-                  <p>Couldn't restart the snapshot. Try again in a moment.</p>
+                @if (changes.failureAt(places.retry); as failure) {
+                  <p>{{ failure }}</p>
                 }
               }
             </div>

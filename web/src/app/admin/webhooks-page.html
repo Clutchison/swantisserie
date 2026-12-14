@@ -6,9 +6,7 @@
     URLs.
   </p>
 
-  @if (problemAt('add'); as problem) {
-    <p class="error" role="alert">{{ problem }}</p>
-  }
+  <p *appChangeFailure="places.add"></p>
 
   <h2 id="add-webhook">Add a webhook</h2>
   <form class="add" aria-labelledby="add-webhook" [formGroup]="form" (ngSubmit)="add()">
@@ -86,9 +84,7 @@
                 Replace URL
               </button>
             </div>
-            @if (problemAt({ webhook: webhook.id }); as problem) {
-              <p class="error" role="alert">{{ problem }}</p>
-            }
+            <p *appChangeFailure="rowPlace(webhook.id)"></p>
           </li>
         } @empty {
           <li class="empty">No webhooks yet.</li>

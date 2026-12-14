@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import {
   afterNextRender,
   ChangeDetectionStrategy,
@@ -15,7 +16,7 @@ import {
   TemplateRef,
   ViewContainerRef,
 } from '@angular/core';
-import { changeFailure, isRefusal } from './drafts/drafts';
+import type { DraftRefusal } from 'contract';
 
 /** A control focus can be put back on, by its key. */
 interface FocusTarget {
@@ -51,7 +52,7 @@ export function failurePlace(key: string): FailurePlace {
 }
 
 /** A change for `Changes.make` to send, and what to do should it fail. */
-export interface SentChange {
+export interface SentChange extends SendOptions {
   /**
    * Asks the viewer whatever they must answer before the change is sent,
    * such as a question dialog's, and answers whether they go ahead. Until
@@ -79,11 +80,16 @@ export interface SentChange {
    */
   fallback?: (place: FailurePlace) => FailurePlace;
   /**
-   * What the failure says: the copy for a failure the api gives no reason
-   * for, its refusal's message winning; or a function that words any
-   * failure itself, for a change whose failures carry their own problem.
+   * What the failure says, should the api not refuse it with a reason,
+   * whose message wins: the copy, or a function that words the failure
+   * itself, for a change whose failures carry their own problem.
    */
   failure: string | ((err: unknown) => string);
+  /**
+   * Whether the failure says `failure` on a refusal too, in place of the
+   * api's reason, as for a change whose refusals' reasons were never shown.
+   */
+  saysFailureOnRefusal?: boolean;
   /**
    * What to read again once the api refuses the change, given the refusal,
    * as what it changed has moved on: for a queue change, the draft
@@ -95,11 +101,18 @@ export interface SentChange {
   reread?: (refusal: unknown) => unknown;
   /** Whether the caller deals with this failure itself: if so, it is neither said nor re-read for. */
   handles?: (err: unknown) => boolean;
-  /** As `Changes.send`'s. */
+}
+
+/** How a change keeps focus and says what it did, for `Changes.make` and `Changes.send`. */
+interface SendOptions {
+  /**
+   * Keys of controls to put focus on, should the control the change was
+   * pressed on be gone or disabled once it settles, before the nearest.
+   */
   keep?: string[];
-  /** As `Changes.send`'s. */
+  /** What a change made says, for screen readers. */
   status?: string;
-  /** As `Changes.send`'s. */
+  /** Leaves the controls ignoring presses once the change is made, as for one the page leaves on. */
   busyOnceMade?: boolean;
 }
 
@@ -132,7 +145,7 @@ export class Changes {
   /** The failures showing, at most one for each place a change was sent from. */
   private readonly failures = signal<readonly Failure[]>([]);
   /**
-   * The keys to put focus back on for the change in flight, which `send`
+   * The keys to put focus back on for the change in flight, which `sendMaking`
    * sets: null if focus wasn't here when it was sent.
    */
   private press: Press | null = null;
@@ -160,8 +173,10 @@ export class Changes {
    * ahead with what it `ask`s, if anything. Sending it clears the failures it
    * `clears`. Should it fail, or asking throw, the failure shows at its
    * place, saying the api's refusal message, or else its `failure`; a
-   * refusal also reads again what `reread` names. Focus, `status` and `busyOnceMade` are as
-   * `send` keeps them.
+   * refusal also reads again what `reread` names. Focus is kept on the
+   * control it was pressed on, or else the first of `keep` here, or else
+   * the controls nearest it, those after it first. A change made says
+   * `status`; `busyOnceMade` leaves the controls ignoring presses.
    */
   make({
     ask,
@@ -170,11 +185,12 @@ export class Changes {
     clears,
     fallback,
     failure,
+    saysFailureOnRefusal,
     reread,
     handles,
     ...options
   }: SentChange) {
-    return this.send(async () => {
+    return this.sendMaking(async () => {
       const making = { place, gone: false };
       this.making = making;
       try {
@@ -188,7 +204,7 @@ export class Changes {
       } catch (err) {
         if (handles?.(err)) return false;
         if (!making.gone) {
-          const message = typeof failure === 'string' ? changeFailure(err, failure) : failure(err);
+          const message = changeFailure(err, failure, saysFailureOnRefusal);
           this.failures.update((failures) => [
             ...failures.filter((shown) => shown.place !== place),
             { message, place, fallback },
@@ -252,30 +268,44 @@ export class Changes {
 
   /**
    * Sends the change `work` makes, unless another is in flight, and answers
+   * whether it was made: whether `work` settled. Only for a change that
+   * can't fail, so has no failure to place, such as Log out, which signs
+   * the viewer out whatever the api answers: a change that can fail is
+   * made with `make`. Focus and `status` are kept as `make` keeps them.
+   */
+  send(work: () => Promise<unknown>, options: SendOptions = {}): Promise<boolean> {
+    return this.sendMaking(async () => {
+      await work();
+      return true;
+    }, options);
+  }
+
+  /**
+   * Sends the change `work` makes, unless another is in flight, and answers
    * whether it was made: `work` answers true if so. Focus is kept on the
    * control it was pressed on, or else the first of `keep` here, or else
    * the controls nearest it, those after it first. A change made says
    * `status`. Once made, a change with `busyOnceMade` leaves the controls
    * ignoring presses, as one the page leaves on.
    */
-  async send(
-    work: () => Promise<boolean | void>,
+  private async sendMaking(
+    work: () => Promise<boolean>,
     {
       // Stryker disable next-line ArrayDeclaration: no control has the key it adds, so putting focus back skips it.
       keep = [],
       status = '',
       busyOnceMade = false,
-    }: { keep?: string[]; status?: string; busyOnceMade?: boolean } = {},
+    }: SendOptions = {},
   ): Promise<boolean> {
     if (this.inFlight()) return false;
     const press = this.pressed(keep);
     this.press = press;
     this.inFlight.set(true);
     this.said.set('');
-    // Stryker disable next-line BooleanLiteral: differs only if `work` throws under `busyOnceMade`, and the one such caller, cancel, catches its own failures.
+    // Stryker disable next-line BooleanLiteral: differs only if `work` throws under `busyOnceMade`, and `make`'s work catches every failure; `send` has no caller with `busyOnceMade`.
     let made = false;
     try {
-      made = (await work()) === true;
+      made = await work();
       if (made) this.said.set(status);
       return made;
     } finally {
@@ -372,7 +402,7 @@ export class FocusKey {
  * flight; it stays focusable, so focus isn't lost. Its value is its focus
  * key, as `appFocusKey`'s. `appSendsChangeBusy` marks it so as well while
  * a change it waits for is in flight elsewhere, such as another
- * component's of the same kind. That only marks it: `Changes.send` knows
+ * component's of the same kind. That only marks it: `Changes` knows
  * nothing of that change, so the press handler must ignore a press while
  * it is busy.
  */
@@ -384,6 +414,49 @@ export class FocusKey {
 export class SendsChange {
   protected readonly changes = inject(Changes);
   readonly busy = input(false, { alias: 'appSendsChangeBusy' });
+}
+
+/**
+ * A 409 from the API: a refusal, whose body, if any, says why. From the
+ * drafts API its `error` is any DraftRefusal code but `not-in-pool`, which
+ * comes as a 404.
+ */
+export type RefusalResponse = HttpErrorResponse & { error: DraftRefusal | null };
+
+/**
+ * Whether the API refused a request because what it changes has moved on,
+ * such as the draft: whether it answered 409, whatever the code. Any other
+ * failure, the drafts API's `not-in-pool` 404 included, is not a refusal
+ * and shows as a generic failure.
+ */
+export function isRefusal(err: unknown): err is RefusalResponse {
+  return err instanceof HttpErrorResponse && err.status === 409;
+}
+
+/**
+ * Whether `err` is the API's answer with a message fit to show, such as
+ * a validation failure's or a refusal's.
+ */
+export function hasApiMessage(err: unknown): err is HttpErrorResponse & {
+  error: { message: string };
+} {
+  return err instanceof HttpErrorResponse && typeof err.error?.message === 'string';
+}
+
+/**
+ * What a change's failure `err` says: the API's reason when it refused the
+ * change because what it changes has moved on, e.g. a card was lost,
+ * unless the change says its `failure` on a refusal too; else what its
+ * `failure` says.
+ */
+function changeFailure(
+  err: unknown,
+  failure: SentChange['failure'],
+  saysFailureOnRefusal = false,
+): string {
+  // Stryker disable next-line OptionalChaining: the api's 409 always carries a refusal body.
+  const reason = !saysFailureOnRefusal && isRefusal(err) && err.error?.message;
+  return reason || (typeof failure === 'string' ? failure : failure(err));
 }
 
 /** Where `failure` shows now: its place, or where its fallback puts it. */
