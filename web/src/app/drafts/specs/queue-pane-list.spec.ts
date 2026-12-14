@@ -13,6 +13,10 @@ import {
   openDraft,
   flushPlan,
   flushPicks,
+  flushCatchUp,
+  draftClosed,
+  queueNotice,
+  queuePlayPauseButton,
   completeSnapshot,
   button,
   drafting,
@@ -123,7 +127,7 @@ describe('Queue pane list', () => {
     expect(button(detail, 'Remove from queue')).toBeUndefined();
   });
 
-  it('says why a new order was refused, and re-reads the queue', async () => {
+  it('says why a new order was refused, and re-reads the queue and the draft', async () => {
     const { fixture, page } = await openDraft(completeSnapshot, drafting(), {
       cards: [brightclimb, shivan],
       queue: queueOf({ cards: [queued(shivan), queued(brightclimb)] }),
@@ -135,6 +139,7 @@ describe('Queue pane list', () => {
     (await vi.waitFor(() => http.expectOne('/api/drafts/draft-1/queue'))).flush(
       queueOf({ cards: [queued(shivan)] }),
     );
+    await flushCatchUp();
     await fixture.whenStable();
 
     expect(alertIn(queue)?.textContent).toContain('Your queue has changed.');
@@ -153,6 +158,7 @@ describe('Queue pane list', () => {
     (await vi.waitFor(() => http.expectOne('/api/drafts/draft-1/queue'))).flush(
       queueOf({ cards: [queued(shivan), queued(brightclimb)] }),
     );
+    await flushCatchUp();
     await fixture.whenStable();
 
     chooseInRowMenu(queue, 'Shivan Dragon', 'Move down');
@@ -163,6 +169,63 @@ describe('Queue pane list', () => {
 
     expect(alertIn(queue)).toBeNull();
   });
+
+  /**
+   * Each other change the Queue pane sends, made in `queue`, with the URL it
+   * is sent to, and whether the queue is queue paused before it.
+   */
+  const otherChanges: [string, (queue: HTMLElement) => void, string, boolean?][] = [
+    [
+      'a row’s Remove',
+      (queue) => chooseInRowMenu(queue, 'Shivan Dragon', 'Remove'),
+      '/api/drafts/draft-1/queue/shivan-card',
+    ],
+    [
+      'the steal behavior',
+      (queue) => button(queue, 'Steal behavior: Pause queue')!.click(),
+      '/api/drafts/draft-1/queue/steal-behavior',
+    ],
+    [
+      'pausing the queue',
+      (queue) => queuePlayPauseButton(queue).click(),
+      '/api/drafts/draft-1/queue/paused',
+    ],
+    [
+      'setting the queue picking, with nothing to pick on another player’s turn',
+      (queue) => queuePlayPauseButton(queue).click(),
+      '/api/drafts/draft-1/queue/paused',
+      true,
+    ],
+    [
+      'the Queue notice’s Dismiss',
+      (queue) => button(queueNotice(queue)!, 'Dismiss')!.click(),
+      '/api/drafts/draft-1/queue/notice',
+    ],
+  ];
+
+  it.each(otherChanges)(
+    'says why %s was refused, and re-reads the queue and the draft',
+    async (_change, change, url, queuePaused = false) => {
+      const shown = queueOf({
+        cards: [queued(shivan)],
+        lost: [queued(brightclimb)],
+        queuePaused,
+      });
+      const { fixture, page } = await openDraft(completeSnapshot, drafting(), {
+        cards: [brightclimb, shivan],
+        queue: shown,
+      });
+      const queue = queuePane(page);
+
+      change(queue);
+      http.expectOne(url).flush(...draftClosed);
+      (await vi.waitFor(() => http.expectOne('/api/drafts/draft-1/queue'))).flush(shown);
+      await flushCatchUp();
+      await fixture.whenStable();
+
+      expect(alertIn(queue)?.textContent).toContain('This draft is closed.');
+    },
+  );
 
   it('moves the dragged card, even if the queue was re-read during the drag', async () => {
     const { fixture, page } = await openDraft(completeSnapshot, drafting(), {

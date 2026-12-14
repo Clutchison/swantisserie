@@ -30,6 +30,7 @@ import {
   items,
   pickOf,
   flushQueue,
+  flushCatchUp,
   nextUpStrip,
   queuePaneToggle,
   pickChangesQueue,
@@ -196,6 +197,7 @@ describe('queue play/pause button', () => {
     });
 
     reread.flush(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp();
     await fixture.whenStable();
     expect(accessibleName(queuePlayPauseButton(queue))).toBe('Set queue paused');
   });
@@ -210,6 +212,7 @@ describe('queue play/pause button', () => {
     queuePlayPauseButton(queue).click();
     http.expectOne('/api/drafts/draft-1/queue/paused').flush(...draftClosed);
     await flushQueue(queueOf({ cards: [queued(shivan)] }));
+    await flushCatchUp();
     await vi.waitFor(() => expect(alertIn(queue)?.textContent).toContain('This draft is closed.'));
 
     expect(comesBefore(queuePlayPauseButton(queue), alertIn(queue)!)).toBe(true);
@@ -399,6 +402,10 @@ describe('setting a queue picking on the player’s own turn', () => {
       async (queue) => {
         button(queue, 'Steal behavior: Pause queue').click();
         http.expectOne('/api/drafts/draft-1/queue/steal-behavior').flush(...draftClosed);
+        await flushCatchUp(
+          { players: [bob, alicePlayer], turn: { pick: 2, round: 1, playerId: alicePlayer.id } },
+          [pickOf({ playerId: bob.id, poolCardId: shivan.id })],
+        );
       },
     ],
   ];

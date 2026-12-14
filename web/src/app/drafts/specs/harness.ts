@@ -846,6 +846,18 @@ export async function flushPicks(picks: PickView[], id = 'draft-1') {
 }
 
 /**
+ * Answers the catch-up a refused change starts: draft-1's re-read, which
+ * must have been sent, with the draft `drafting` makes with `shown` (as the
+ * page shows it), then its pick log's, with `picks`.
+ */
+export async function flushCatchUp(shown: DraftFixture = {}, picks: PickView[] = []) {
+  (await vi.waitFor(() => http.expectOne({ url: '/api/drafts/draft-1', method: 'GET' }))).flush(
+    draft(drafting(shown)),
+  );
+  await flushPicks(picks);
+}
+
+/**
  * Starts the open draft-1, opened by Alice, as its start is pushed to the
  * page, as `drafting` makes it with `fields` changed, and answers the reads
  * the start brings: an empty pick log, and an empty queue and plan if Alice

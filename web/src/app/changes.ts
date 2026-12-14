@@ -4,13 +4,18 @@ import {
   Component,
   DestroyRef,
   Directive,
+  effect,
   ElementRef,
   inject,
   Injectable,
   Injector,
   input,
+  Renderer2,
   signal,
+  TemplateRef,
+  ViewContainerRef,
 } from '@angular/core';
+import { changeFailure, isRefusal } from './drafts/drafts';
 
 /** A control focus can be put back on, by its key. */
 interface FocusTarget {
@@ -20,6 +25,80 @@ interface FocusTarget {
 
 /** Where focus was when a change was sent: the keys of the controls to put it back on, in order of preference. */
 type Press = string[];
+
+declare const failurePlaceBrand: unique symbol;
+
+/**
+ * Where a failed change's message shows: an `appChangeFailure` slot, or a
+ * place its component reads with `failureAt`. Made only by `failurePlaces`
+ * or `failurePlace`, so a place a component never declared doesn't compile.
+ */
+export type FailurePlace = string & { readonly [failurePlaceBrand]: true };
+
+/** A component's failure places, by name: `failurePlaces('header', 'queue').header`. */
+export function failurePlaces<const K extends string>(
+  ...names: K[]
+): Readonly<Record<K, FailurePlace>> {
+  return Object.fromEntries(names.map((name) => [name, name])) as unknown as Record<
+    K,
+    FailurePlace
+  >;
+}
+
+/** A failure place made at run time, such as one for a list row by its key. */
+export function failurePlace(key: string): FailurePlace {
+  return key as FailurePlace;
+}
+
+/** A change for `Changes.make` to send, and what to do should it fail. */
+export interface SentChange {
+  /** Sends the change: settles once it is made, or throws why it failed. */
+  request: () => Promise<unknown>;
+  /** Where its failure shows. */
+  place: FailurePlace;
+  /**
+   * The places whose failures sending it clears: every place, unless given,
+   * as one change's failure replaces another's. A component whose places
+   * each keep their own failure, as the Card detail's notes do, names the
+   * change's own place.
+   */
+  clears?: readonly FailurePlace[];
+  /**
+   * Where the failure shows now, given `place`, which may have gone from
+   * the page since: `place` itself while it shows, else a place that does.
+   * Read reactively, as the page changes. Without it, the failure stays at
+   * `place`.
+   */
+  fallback?: (place: FailurePlace) => FailurePlace;
+  /**
+   * What the failure says: the copy for a failure the api gives no reason
+   * for, its refusal's message winning; or a function that words any
+   * failure itself, for a change whose failures carry their own problem.
+   */
+  failure: string | ((err: unknown) => string);
+  /**
+   * What to read again once the api refuses the change, as what it changed
+   * has moved on: for a queue change, the draft (`DraftStore.catchUp`). A
+   * request that catches up on its own refusals, as `DraftStore.changeDraft`
+   * does, names nothing.
+   */
+  reread?: () => void;
+  /** Whether the caller deals with this failure itself: if so, it is neither said nor re-read for. */
+  handles?: (err: unknown) => boolean;
+  /** As `Changes.send`'s. */
+  keep?: string[];
+  /** As `Changes.send`'s. */
+  status?: string;
+  /** As `Changes.send`'s. */
+  busyOnceMade?: boolean;
+}
+
+/** A change's failure: what it says, and where it shows. */
+interface Failure {
+  readonly message: string;
+  readonly place: FailurePlace;
+  readonly fallback?: (place: FailurePlace) => FailurePlace;
+}
 
 /**
  * The changes one component sends, one at a time. While one is in flight
@@ -40,6 +119,8 @@ export class Changes {
   private readonly targets = new Set<FocusTarget>();
   private readonly inFlight = signal(false);
   private readonly said = signal('');
+  /** The failures showing, at most one for each place a change was sent from. */
+  private readonly failures = signal<readonly Failure[]>([]);
   /**
    * The keys to put focus back on for the change in flight, which `send`
    * sets: null if focus wasn't here when it was sent.
@@ -55,6 +136,55 @@ export class Changes {
   register(target: FocusTarget) {
     this.targets.add(target);
     return () => this.targets.delete(target);
+  }
+
+  /**
+   * Makes `change`, unless another is in flight, and answers whether it was
+   * made: whether its request settled. Sending it clears the failures it
+   * `clears`. Should it fail, the failure shows at its place, saying the
+   * api's refusal message, or else its `failure`; a refusal also reads
+   * again what `reread` names. Focus, `status` and `busyOnceMade` are as
+   * `send` keeps them.
+   */
+  make({ request, place, clears, fallback, failure, reread, handles, ...options }: SentChange) {
+    return this.send(async () => {
+      this.failures.update((failures) =>
+        clears ? failures.filter((shown) => !clears.includes(shown.place)) : [],
+      );
+      try {
+        await request();
+        return true;
+      } catch (err) {
+        if (handles?.(err)) return false;
+        const message = typeof failure === 'string' ? changeFailure(err, failure) : failure(err);
+        this.failures.update((failures) => [
+          ...failures.filter((shown) => shown.place !== place),
+          { message, place, fallback },
+        ]);
+        if (isRefusal(err)) reread?.();
+        return false;
+      }
+    }, options);
+  }
+
+  /** The message of the failure showing at `place` now, else null. */
+  failureAt(place: FailurePlace): string | null {
+    return this.failures().find((failure) => shownAt(failure) === place)?.message ?? null;
+  }
+
+  /**
+   * Shows `message` at `place`, as the failure of a change sent elsewhere,
+   * such as from a dialog, in place of every failure showing.
+   */
+  showFailure(place: FailurePlace, message: string) {
+    this.failures.set([{ message, place }]);
+  }
+
+  /** Clears the failures showing: all, or only the one showing at `place`. */
+  clearFailure(place?: FailurePlace) {
+    this.failures.update((failures) =>
+      place === undefined ? [] : failures.filter((failure) => shownAt(failure) !== place),
+    );
   }
 
   /**
@@ -191,6 +321,48 @@ export class FocusKey {
 export class SendsChange {
   protected readonly changes = inject(Changes);
   readonly busy = input(false, { alias: 'appSendsChangeBusy' });
+}
+
+/** Where `failure` shows now: its place, or where its fallback puts it. */
+function shownAt({ place, fallback }: Failure): FailurePlace {
+  return fallback ? fallback(place) : place;
+}
+
+/**
+ * The alert slot: where the component's failure shows, if one shows at
+ * this place, keyed by the place. Put it on the element the alert is, with
+ * no content, as `<p *appChangeFailure="places.header"></p>`: it is on the page
+ * only while the failure shows here, as `class="error" role="alert"`,
+ * saying the failure's message.
+ */
+@Directive({ selector: '[appChangeFailure]' })
+export class ChangeFailure {
+  readonly place = input.required<FailurePlace>({ alias: 'appChangeFailure' });
+
+  constructor() {
+    const changes = inject(Changes);
+    const template = inject(TemplateRef);
+    const container = inject(ViewContainerRef);
+    const renderer = inject(Renderer2);
+    let alert: HTMLElement | null = null;
+    effect(() => {
+      const message = changes.failureAt(this.place());
+      if (message === null) {
+        container.clear();
+        alert = null;
+        return;
+      }
+      if (!alert) {
+        const view = template.createEmbeddedView(null);
+        alert = view.rootNodes[0] as HTMLElement;
+        // Marked before it is on the page, so a screen reader announces it as it arrives.
+        renderer.addClass(alert, 'error');
+        renderer.setAttribute(alert, 'role', 'alert');
+        container.insert(view);
+      }
+      renderer.setProperty(alert, 'textContent', message);
+    });
+  }
 }
 
 /** Says what the component's latest change made did, for screen readers only. */
