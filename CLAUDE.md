@@ -8,6 +8,8 @@ New feature tests go in that feature's spec file. Split templates, styles and JS
 
 Update `PLAN.md` in the PR that changes the behaviour it describes. Mark a line that isn't built yet "Not yet built (#N)", naming the ticket that builds it; that ticket removes its own markers.
 
+Before writing or editing web UI code, read `docs/agents/web-ui.md`: control styles, button order, live regions, failures and focus by the control that sent a change.
+
 Before writing or editing a web spec, read `docs/agents/web-specs.md`: query by role and name, assert behaviour, flush requests by URL.
 
 Before touching picks, queues, plans, cascades, bots, pick import or undo, read `docs/agents/pick-effects.md`: it names the files in the chain, so read only those you will edit.

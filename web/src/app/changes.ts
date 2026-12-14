@@ -51,7 +51,14 @@ export function failurePlace(key: string): FailurePlace {
   return key as FailurePlace;
 }
 
-/** A change for `Changes.make` to send, and what to do should it fail. */
+/**
+ * A change for `Changes.make` to send, and what to do should it fail. A
+ * change to the draft is made with `draftChange`, and one to the player's
+ * queue with `queueChange`, both in `web/src/app/drafts/draft-changes.ts`:
+ * each sends it through the store. `queueChange` names the draft as its
+ * `reread`; `draftChange` names none, as `DraftStore.changeDraft` catches
+ * up on its own refusals.
+ */
 export interface SentChange extends SendOptions {
   /**
    * Asks the viewer whatever they must answer before the change is sent,
@@ -76,7 +83,7 @@ export interface SentChange extends SendOptions {
    * Where the failure shows now, given `place`, which may have gone from
    * the page since: `place` itself while it shows, else a place that does.
    * Read reactively, as the page changes. Without it, the failure stays at
-   * `place`.
+   * `place`. A removed row's failure, for one, moves to the tools.
    */
   fallback?: (place: FailurePlace) => FailurePlace;
   /**
@@ -95,8 +102,9 @@ export interface SentChange extends SendOptions {
    * as what it changed has moved on: for a queue change, the draft
    * (`DraftStore.catchUp`). A request that catches up on its own refusals,
    * as `DraftStore.changeDraft` does, names nothing. Should it answer a
-   * promise, the change stays in flight, its failure showing, until that
-   * settles, as for a dialog whose refused change is asked again once read.
+   * promise, `make` awaits it, so the change stays in flight, its failure
+   * showing, until that settles, as for a dialog whose refused change is
+   * asked again once read.
    */
   reread?: (refusal: unknown) => unknown;
   /** Whether the caller deals with this failure itself: if so, it is neither said nor re-read for. */
@@ -249,7 +257,13 @@ export class Changes {
     }
   }
 
-  /** The message of the failure showing at `place` now, else null. */
+  /**
+   * The message of the failure showing at `place` now, else null. Read it
+   * into a failure's own markup when the failure shows inside other markup
+   * or wording, such as a Card detail note or the failed snapshot's alert,
+   * or needs more than a line, such as a pick import's problems; every
+   * other failure shows with the alert slot, `appChangeFailure`.
+   */
   failureAt(place: FailurePlace): string | null {
     return this.failures().find((failure) => shownAt(failure) === place)?.message ?? null;
   }
