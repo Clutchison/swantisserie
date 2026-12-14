@@ -19,7 +19,7 @@ Why: a browser-default control looks broken next to styled ones, and looks diffe
 
 An on/off setting labelled in words is always the `appToggleButton` component (`web/src/app/toggle-button.ts`): it sets the button's type, the `toggle-button labelled` style, `aria-pressed` and the check, so a template gives only its label, `[pressed]`, `(click)` and any `disabled`.
 
-Origin: the double-picks grilling (`docs/double-picks`), 2026-11-13.
+Origin: the double-picks grilling (spec #717), 2026-11-13.
 
 ### Order every button row negative → intermediate → positive
 

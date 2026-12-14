@@ -1,5 +1,30 @@
 {
+  "docs": [
+    "CODING_STANDARDS.md",
+    "GLOSSARY.md",
+    "docs/adr/*.md",
+    "docs/agents/pick-effects.md",
+    "docs/agents/web-ui.md",
+    "docs/agents/web-specs.md",
+    "docs/agents/mutation-testing.md"
+  ],
+  "prefixes": [
+    "src/",
+    "scripts/",
+    "web/",
+    "api/",
+    "engine/",
+    "contract/",
+    "docs/"
+  ],
   "allow": [
-    { "value": "SyntaxError", "reason": "JavaScript's built-in error, thrown by JSON.parse; not this project's code" }
+    {
+      "value": "SyntaxError",
+      "reason": "JavaScript's built-in error, thrown by JSON.parse; not this project's code"
+    },
+    {
+      "value": "coverageAnalysis",
+      "reason": "a Stryker config option, named in docs/agents/mutation-testing.md; no config here sets it"
+    }
   ]
 }
