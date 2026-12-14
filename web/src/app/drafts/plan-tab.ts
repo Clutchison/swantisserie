@@ -22,10 +22,8 @@ import {
   PLAN_BOARDS,
   type BasicLand,
   type PlanBoard,
-  type PlanView,
   type PoolCardView,
 } from 'contract';
-import type { Observable } from 'rxjs';
 import { LucideMinus, LucidePlus, LucideTrash } from '@lucide/angular';
 import { basicCards } from './basic-lands';
 import { BASIC_LANDS_HEADING, BasicLandsDialog } from './basic-lands-dialog';
@@ -37,13 +35,21 @@ import { CardPreviewName, CardPreviews } from './card-preview';
 import { NORMAL_IMAGE } from './card-sizes';
 import {
   cardsNoun,
-  changeFailure,
   DESKTOP_QUERY,
   matching,
   PLAN_CHANGE_FAILED,
   WIDE_STACKS_WIDTH,
 } from './drafts';
-import { Changes, ChangeStatus, FocusKey, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  Changes,
+  ChangeStatus,
+  failurePlace,
+  failurePlaces,
+  FocusKey,
+  SendsChange,
+  type FailurePlace,
+} from '../changes';
 import { DeckLockReminder } from './deck-lock-reminder';
 import { DraftStore } from './draft-store';
 import { ExportButtons } from './export-buttons';
@@ -120,16 +126,16 @@ const PLAN_BOARD_DISPLAY: Record<
   },
 };
 
-/** What a move or remove button is found by: its row's or stacked card's, as `moveKey` and `removeKey` give it. */
-type RowKey = `move ${string}` | `remove ${string}`;
-
 /**
  * Where a failed change's message shows, by where the change came from: after
- * the Ready notice whose Dismiss failed, inside the list item of the row or
- * stacked card whose button is found by the key, or after the tools row, for
- * a drag and drop.
+ * the Ready notice whose Dismiss failed, or after the tools row, for a drag
+ * and drop; or nowhere here, for a Card detail's Move, whose Card detail
+ * says it. A row's or stacked card's failure shows inside its list item, at
+ * the place its button's key names (`moveKey`, `removeKey`).
  */
-type ErrorPlace = 'readyNotice' | 'tools' | RowKey;
+const PLACES = failurePlaces('readyNotice', 'tools', 'detail');
+/** The places that stay on the page, unlike a row's. */
+const FIXED_PLACES = new Set<FailurePlace>(Object.values(PLACES));
 
 /**
  * The draft view's Deck tab: the signed-in player's plan, their picks and
@@ -155,6 +161,7 @@ type ErrorPlace = 'readyNotice' | 'tools' | RowKey;
   selector: 'app-plan-tab',
   imports: [
     CardName,
+    ChangeFailure,
     DeckLockReminder,
     CardPreviewName,
     ChangeStatus,
@@ -226,8 +233,7 @@ export class PlanTab {
   protected readonly offerRemoveBasic = this.store.offerRemoveBasic;
 
   protected readonly changing = this.changes.changing;
-  /** The latest change's failure, with where it came from; the next change clears it. */
-  private readonly error = signal<{ message: string; place: ErrorPlace } | null>(null);
+  protected readonly places = PLACES;
 
   /** Whether the page is at the desktop layout, as it is resized. No `matchMedia` counts as mobile. */
   protected readonly onDesktop = matching(DESKTOP_QUERY);
@@ -264,7 +270,7 @@ export class PlanTab {
     plan: this.shownPlan,
     deckLocked: this.deckLocked,
     // A drop's card may land anywhere, or nowhere, so its failure shows by the tools, not in a row.
-    move: (card, planBoard) => this.move(card, planBoard, 'tools'),
+    move: (card, planBoard) => this.move(card, planBoard, PLACES.tools),
     stackMove: (poolCardId, into) => this.stackMoves.move(poolCardId, into),
     started: () => this.previews.dragStarted(),
   });
@@ -429,24 +435,9 @@ export class PlanTab {
     }
     return keys;
   });
-  /** Where the failure shows: where its change came from, or the tools for a row that has left its plan board. */
-  private readonly errorPlace = computed((): ErrorPlace | null => {
-    const place = this.error()?.place ?? null;
-    if (place === null || place === 'readyNotice') return place;
-    return place === 'tools' || this.rowKeys().has(place) ? place : 'tools';
-  });
-
-  /** The failure's message, if it shows at `place`. */
-  protected errorAt(place: ErrorPlace) {
-    return this.errorPlace() === place ? this.error()!.message : null;
-  }
-
-  /** The failure's message, if it shows inside the list item of `card` on `planBoard`: its move's or its remove's. */
-  protected errorInRow(planBoard: PlanBoard, card: PlanBoardCard | PlanLine) {
-    return (
-      this.errorAt(this.moveKey(planBoard, card)) ?? this.errorAt(this.removeKey(planBoard, card))
-    );
-  }
+  /** Where a failure from `place` shows: there, or by the tools for a row that has left its plan board. */
+  private readonly shownAt = (place: FailurePlace): FailurePlace =>
+    FIXED_PLACES.has(place) || this.rowKeys().has(place) ? place : PLACES.tools;
 
   /** How many cards the exported sideboard holds, and Arena keeps, when Arena's import may cut it short. */
   protected readonly sideboardOverArenaCap = this.store.sideboardOverArenaCap;
@@ -524,14 +515,17 @@ export class PlanTab {
     stackElement(this.strip(), name)?.scrollIntoView(TO_STACK);
   }
 
-  /** What a move button is found by, focus-wise: the plan board it's on, and its line's key or, in stacks mode, its card's. */
-  protected moveKey(planBoard: PlanBoard, card: MovedCard): RowKey {
-    return `move ${planBoard} ${'key' in card ? card.key : card.poolCardId}`;
+  /**
+   * What a move button is found by, focus-wise, and where its failure shows:
+   * the plan board it's on, and its line's key or, in stacks mode, its card's.
+   */
+  protected moveKey(planBoard: PlanBoard, card: MovedCard): FailurePlace {
+    return failurePlace(`move ${planBoard} ${'key' in card ? card.key : card.poolCardId}`);
   }
 
-  /** What a remove button is found by, focus-wise, as `moveKey`. */
-  protected removeKey(planBoard: PlanBoard, card: PlanBoardCard | PlanLine): RowKey {
-    return `remove ${planBoard} ${'key' in card ? card.key : card.poolCardId}`;
+  /** What a remove button is found by, focus-wise, and where its failure shows, as `moveKey`. */
+  protected removeKey(planBoard: PlanBoard, card: PlanBoardCard | PlanLine): FailurePlace {
+    return failurePlace(`remove ${planBoard} ${'key' in card ? card.key : card.poolCardId}`);
   }
 
   /**
@@ -545,10 +539,10 @@ export class PlanTab {
   protected async move(
     card: MovedCard,
     planBoard: PlanBoard,
-    place: ErrorPlace,
+    place: FailurePlace,
   ): Promise<MovedCard | null> {
     const after = this.cardAfterMove(card, planBoard);
-    return (await this.sendMove(card, planBoard, after, this.failedAt(place))) ? after : null;
+    return (await this.sendMove(card, planBoard, after, place)) ? after : null;
   }
 
   /**
@@ -557,28 +551,30 @@ export class PlanTab {
    * it has moved.
    */
   private async moveFromDetail(card: MovedCard, planBoard: PlanBoard): Promise<string | null> {
-    let failure: string | null = null;
     const after = this.cardAfterMove(card, planBoard);
-    await this.sendMove(card, planBoard, after, (message) => (failure = message));
+    if (await this.sendMove(card, planBoard, after, PLACES.detail)) return null;
+    const failure = this.changes.failureAt(PLACES.detail);
+    this.changes.clearFailure(PLACES.detail);
     return failure;
   }
 
   /**
-   * Moves `card` to `planBoard`, where it will be `after`, handing a
-   * failure's message to `failed`: a queued card's queued copy, which keeps
-   * its place in the queue, else the plan's card. Answers whether it moved.
+   * Moves `card` to `planBoard`, where it will be `after`, its failure
+   * shown at `place`: a queued card's queued copy, which keeps its place in
+   * the queue, else the plan's card. A refused queued copy's move catches up
+   * the draft, as the queue has moved on. Answers whether it moved.
    */
   private async sendMove(
     card: MovedCard,
     planBoard: PlanBoard,
     after: MovedCard,
-    failed: (message: string) => void,
+    place: FailurePlace,
   ) {
     const { basic, queuePlace, poolCardId } = card;
     const draftId = this.draftId();
     const stays = this.leaving(card, PLAN_BOARD_DISPLAY[planBoard].other);
-    const made = await this.sendChange(
-      () =>
+    const made = await this.changes.make({
+      request: () =>
         queuePlace
           ? this.store.changeQueue(this.queueApi.moveToBoard(draftId, poolCardId, planBoard))
           : this.store.changePlan(
@@ -586,12 +582,13 @@ export class PlanTab {
                 ? this.planApi.moveBasic(draftId, basic, planBoard)
                 : this.planApi.move(draftId, poolCardId, planBoard),
             ),
-      failed,
-      {
-        keep: [this.moveKey(planBoard, after)],
-        status: `${card.name} moved to the ${planBoard.toLowerCase()}`,
-      },
-    );
+      place,
+      fallback: this.shownAt,
+      failure: PLAN_CHANGE_FAILED,
+      reread: queuePlace ? () => this.store.catchUp() : undefined,
+      keep: [this.moveKey(planBoard, after)],
+      status: `${card.name} moved to the ${planBoard.toLowerCase()}`,
+    });
     if (!made) stays();
     return made;
   }
@@ -753,10 +750,13 @@ export class PlanTab {
     // Stryker disable next-line ConditionalExpression,BlockStatement: only a basic land's line has a Remove button.
     if (!land) return false;
     const stays = this.leaving(line, planBoard);
-    const made = await this.tryChange(
-      () => this.planApi.removeBasic(this.draftId(), land, planBoard),
-      this.removeKey(planBoard, line),
-    );
+    const made = await this.changes.make({
+      request: () =>
+        this.store.changePlan(this.planApi.removeBasic(this.draftId(), land, planBoard)),
+      place: this.removeKey(planBoard, line),
+      fallback: this.shownAt,
+      failure: PLAN_CHANGE_FAILED,
+    });
     if (!made) stays();
     return made;
   }
@@ -785,48 +785,10 @@ export class PlanTab {
 
   /** Takes down the Ready notice. */
   protected dismissReadyNotice() {
-    return this.tryChange(() => this.planApi.dismissReadyNotice(this.draftId()), 'readyNotice');
-  }
-
-  /** Shows a failure's message at `place`. */
-  private failedAt(place: ErrorPlace) {
-    return (message: string) => this.error.set({ message, place });
-  }
-
-  /**
-   * Sends the change `send` makes to the plan as `sendChange` does, showing
-   * a failure at `place`. Answers whether the change was made.
-   */
-  private tryChange(
-    send: () => Observable<PlanView>,
-    place: ErrorPlace,
-    kept: { keep?: string[]; status?: string } = {},
-  ): Promise<boolean> {
-    return this.sendChange(() => this.store.changePlan(send()), this.failedAt(place), kept);
-  }
-
-  /**
-   * Sends a change to the plan, or to a queued card's queued copy, through
-   * the store's `send`, which shows what it answers with, unless another
-   * change is in flight, clearing any failure shown. A refused change means
-   * the plan or queue has moved on, e.g. a card was picked: hands `failed` why;
-   * the store re-reads it. Answers whether the change was made. Focus is kept
-   * as `Changes.send` keeps it, and a change made says `status`.
-   */
-  private sendChange(
-    send: () => Promise<unknown>,
-    failed: (message: string) => void,
-    kept: { keep?: string[]; status?: string },
-  ): Promise<boolean> {
-    return this.changes.send(async () => {
-      this.error.set(null);
-      try {
-        await send();
-        return true;
-      } catch (err) {
-        failed(changeFailure(err, PLAN_CHANGE_FAILED));
-        return false;
-      }
-    }, kept);
+    return this.changes.make({
+      request: () => this.store.changePlan(this.planApi.dismissReadyNotice(this.draftId())),
+      place: PLACES.readyNotice,
+      failure: PLAN_CHANGE_FAILED,
+    });
   }
 }

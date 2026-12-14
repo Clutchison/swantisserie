@@ -77,12 +77,14 @@ export interface SentChange {
    */
   failure: string | ((err: unknown) => string);
   /**
-   * What to read again once the api refuses the change, as what it changed
-   * has moved on: for a queue change, the draft (`DraftStore.catchUp`). A
-   * request that catches up on its own refusals, as `DraftStore.changeDraft`
-   * does, names nothing.
+   * What to read again once the api refuses the change, given the refusal,
+   * as what it changed has moved on: for a queue change, the draft
+   * (`DraftStore.catchUp`). A request that catches up on its own refusals,
+   * as `DraftStore.changeDraft` does, names nothing. Should it answer a
+   * promise, the change stays in flight, its failure showing, until that
+   * settles, as for a dialog whose refused change is asked again once read.
    */
-  reread?: () => void;
+  reread?: (refusal: unknown) => unknown;
   /** Whether the caller deals with this failure itself: if so, it is neither said nor re-read for. */
   handles?: (err: unknown) => boolean;
   /** As `Changes.send`'s. */
@@ -161,10 +163,23 @@ export class Changes {
           ...failures.filter((shown) => shown.place !== place),
           { message, place, fallback },
         ]);
-        if (isRefusal(err)) reread?.();
+        if (isRefusal(err)) await this.rereadAfter(reread, err);
         return false;
       }
     }, options);
+  }
+
+  /**
+   * Reads again what `reread` names after `refusal`, waiting for what it
+   * answers. Should that fail, the change's own failure, placed already,
+   * still says what went wrong, so it is left to say it.
+   */
+  private async rereadAfter(reread: SentChange['reread'], refusal: unknown) {
+    try {
+      await reread?.(refusal);
+    } catch {
+      // The change's failure shows already.
+    }
   }
 
   /** The message of the failure showing at `place` now, else null. */

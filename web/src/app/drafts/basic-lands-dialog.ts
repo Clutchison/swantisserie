@@ -1,10 +1,18 @@
 import { DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { BASIC_LANDS, MOST_BASICS, type BasicLand, type PlanView } from 'contract';
 import type { Observable } from 'rxjs';
-import { Changes, ChangeStatus, FocusKey, SendsChange } from '../changes';
+import {
+  ChangeFailure,
+  Changes,
+  ChangeStatus,
+  failurePlaces,
+  FocusKey,
+  SendsChange,
+  type SentChange,
+} from '../changes';
 import { DraftStore } from './draft-store';
-import { changeFailure, PLAN_CHANGE_FAILED } from './drafts';
+import { PLAN_CHANGE_FAILED } from './drafts';
 import { manaSymbol } from './mana-cost';
 import { PlanApi } from './plan-api';
 
@@ -17,6 +25,9 @@ const BASIC_SYMBOLS: Record<BasicLand, string> = {
   Forest: '{G}',
 };
 
+/** Where a failed change's message shows: under the basic lands' rows. */
+const PLACES = failurePlaces('rows');
+
 /** The Basic lands dialog's heading's id, which names the dialog. */
 export const BASIC_LANDS_HEADING = 'basics-heading';
 
@@ -28,7 +39,7 @@ export const BASIC_LANDS_HEADING = 'basics-heading';
  */
 @Component({
   selector: 'app-basic-lands-dialog',
-  imports: [ChangeStatus, FocusKey, SendsChange],
+  imports: [ChangeFailure, ChangeStatus, FocusKey, SendsChange],
   providers: [Changes],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './basic-lands-dialog.html',
@@ -42,7 +53,7 @@ export class BasicLandsDialog {
 
   protected readonly headingId = BASIC_LANDS_HEADING;
   private readonly plan = this.store.plan.value;
-  protected readonly error = signal<string | null>(null);
+  protected readonly places = PLACES;
 
   /**
    * Each basic land, with how many copies the mainboard holds, whether the
@@ -73,29 +84,29 @@ export class BasicLandsDialog {
 
   /** Adds one copy of a basic land to the mainboard. */
   protected addBasic(land: BasicLand) {
-    return this.tryChange(() => this.planApi.addBasic(this.store.id(), land));
+    return this.sendPlanChange(() => this.planApi.addBasic(this.store.id(), land));
   }
 
   /** Takes every basic land out of the plan. */
   protected clearBasics() {
     // Stryker disable next-line ObjectLiteral,ArrayDeclaration,StringLiteral: Done is the next control after Clear basics, so focus falls back to it anyway.
-    return this.tryChange(() => this.planApi.clearBasics(this.store.id()), { keep: ['done'] });
+    return this.sendPlanChange(() => this.planApi.clearBasics(this.store.id()), {
+      keep: ['done'],
+    });
   }
 
   /**
    * Sends the change `send` makes to the plan and shows the plan it answers
    * with, unless another change is in flight. A refused change means the
    * plan has moved on: say why; the store re-reads it. Focus is kept as
-   * `Changes.send` keeps it.
+   * `Changes.make` keeps it.
    */
-  private tryChange(send: () => Observable<PlanView>, kept: { keep?: string[] } = {}) {
-    return this.changes.send(async () => {
-      this.error.set(null);
-      try {
-        await this.store.changePlan(send());
-      } catch (err) {
-        this.error.set(changeFailure(err, PLAN_CHANGE_FAILED));
-      }
-    }, kept);
+  private sendPlanChange(send: () => Observable<PlanView>, kept: Pick<SentChange, 'keep'> = {}) {
+    return this.changes.make({
+      request: () => this.store.changePlan(send()),
+      place: PLACES.rows,
+      failure: PLAN_CHANGE_FAILED,
+      ...kept,
+    });
   }
 }

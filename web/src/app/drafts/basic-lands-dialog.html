@@ -31,9 +31,7 @@
         </div>
       }
     </div>
-    @if (error(); as message) {
-      <p class="error" role="alert">{{ message }}</p>
-    }
+    <p *appChangeFailure="places.rows"></p>
   </div>
   <div class="dialog-actions">
     <button
