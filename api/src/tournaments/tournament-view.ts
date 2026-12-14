@@ -2,7 +2,6 @@ import {
   type BracketRoundView,
   type MatchOutcomeView,
   type MatchView,
-  MIN_TOURNAMENT_PLAYERS,
   type TournamentFormat,
   type TournamentRefusal,
   type TournamentRoundView,
@@ -11,16 +10,9 @@ import {
 import {
   agreedAdvancingPlayer,
   bracketRounds,
-  byesSendingOn,
   droppedPlayers,
   placeIn,
-  roundByes,
-  singleEliminationRoundCount,
-  singleEliminationStandings,
-  standings,
-  swissRoundCount,
-  swissStandings,
-  trophyHolders,
+  tournamentResults,
   type PlayedBracketMatch,
   type RoundAndBracketPlace,
   type TournamentMatch,
@@ -123,10 +115,10 @@ type MatchRow = TournamentRow['matches'][number];
  * The tournament as everyone who sees its draft reads it: its entries in
  * join order, its tournament rounds in order, each one's matches and byes in
  * bracket place order in single elimination, and otherwise in the order of
- * their first players' joining, and its standings and trophy holders. Swiss
- * and single elimination standings count only completed tournament rounds,
- * byes included; round robin's count every result. Round robin, which has
- * no tournament rounds, reads as one round of every match, with no byes.
+ * their first players' joining, and its standings, round count and trophy
+ * holders as the engine's tournamentResults works them out. Round robin,
+ * which has no tournament rounds, reads as one round of every match, with
+ * no byes.
  */
 export function toTournamentView(row: TournamentRow): TournamentView {
   const order = new Map(row.entries.map((entry, i) => [entry.id, i]));
@@ -183,44 +175,27 @@ export function toTournamentView(row: TournamentRow): TournamentView {
       nextRoundPlayers: nextRoundPlayers(round.round),
     })),
   );
-  const completed = {
+  const results = tournamentResults(row, {
+    state: row.state,
+    players,
+    // Seeds are set at Start; before it, single elimination has no standings.
+    seedOrder: [...row.entries]
+      .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0))
+      .map((entry) => entry.player.userId),
+    matches,
+    byes: rounds.map((round) => ({
+      round: round.round,
+      byes: round.byes,
+      nextRoundPlayers: nextRoundPlayers(round.round),
+    })),
+    dropped,
     lastCompletedRound: row.lastCompletedRound,
-    complete: row.state === 'Complete',
-  };
-  const table =
-    row.state === 'Registration'
-      ? []
-      : row.format === 'Swiss'
-        ? swissStandings(
-            players,
-            matches,
-            rounds.flatMap((round) => roundByes(round.round, round.byes)),
-            completed,
-          )
-        : row.format === 'SingleElimination'
-          ? singleEliminationStandings(
-              [...row.entries]
-                .sort((a, b) => a.seed! - b.seed!)
-                .map((entry) => entry.player.userId),
-              matches,
-              byesSendingOn(
-                rounds.map((round) => ({
-                  round: round.round,
-                  byes: round.byes,
-                  nextRoundPlayers: nextRoundPlayers(round.round),
-                })),
-                dropped,
-              ),
-              completed,
-              dropped,
-            )
-          : standings(players, matches);
-  const count = roundCount(row, players.length);
+  });
+  const count = results.roundCount;
   const bracket =
     row.format === 'SingleElimination' && row.state !== 'Registration'
       ? toBracket(row, count, sorted, user, toMatch, dropped, nextRoundPlayers)
       : null;
-  const complete = row.state === 'Complete';
   return {
     format: row.format,
     swissRoundOption: row.swissRoundOption,
@@ -240,11 +215,11 @@ export function toTournamentView(row: TournamentRow): TournamentView {
     bracket,
     ...FORMAT_RULES[row.format],
     reopenRound: offersReopenRound(row) ? reopenRoundOf(row) : null,
-    standings: table.map((standing) => ({
+    standings: results.standings.map((standing) => ({
       ...standing,
-      ...placeIn(table, standing),
+      ...placeIn(results.standings, standing),
     })),
-    trophyHolders: complete ? trophyHolders(table) : [],
+    trophyHolders: results.trophyHolders,
   };
 }
 
@@ -384,23 +359,6 @@ function toBracket(
 /** The player with each bye in `rounds`, once per bye. */
 export function byesOf(rounds: readonly TournamentRoundView[]): string[] {
   return rounds.flatMap((round) => round.byes);
-}
-
-/**
- * How many tournament rounds a tournament of `format` has, or will have,
- * with `joined` players, as the engine counts them; none for fewer than 2,
- * and none in round robin.
- */
-export function roundCount(
-  {
-    format,
-    swissRoundOption,
-  }: Pick<TournamentRow, 'format' | 'swissRoundOption'>,
-  joined: number,
-): number {
-  if (joined < MIN_TOURNAMENT_PLAYERS || format === 'RoundRobin') return 0;
-  if (format === 'Swiss') return swissRoundCount(joined, swissRoundOption!);
-  return singleEliminationRoundCount(joined);
 }
 
 /**

@@ -2,48 +2,29 @@ import { describe, expect, it } from 'vitest';
 import {
   agreedAdvancingPlayer,
   bracketRounds,
-  byesSendingOn,
   countAdvancing,
   dependentBracketPlaces,
   firstBracketRound,
   nextBracketRound,
-  singleEliminationRoundCount,
   singleEliminationStandings,
   winnerOf,
   type Advancing,
   type PlayedBracketMatch,
 } from './single-elimination.js';
 import {
-  roundByes,
   trophyHolders,
   type DecidedMatch,
   type MatchOutcome,
 } from './tournament.js';
 import {
-  COMPLETE_TOURNAMENT,
-  completedThrough,
   forfeited,
   grantedWin,
-  inRound,
   oneCompleteRound,
   placings,
+  seeds,
   unreported,
   won,
 } from './tournament.fixtures.js';
-
-/** Seed order s1, s2, … sN: each player is named after their seed. */
-function seeds(count: number): string[] {
-  return Array.from({ length: count }, (_, i) => `s${i + 1}`);
-}
-
-describe('singleEliminationRoundCount', () => {
-  it('plays ⌈log₂ joined players⌉ tournament rounds', () => {
-    const counts = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
-      singleEliminationRoundCount,
-    );
-    expect(counts).toEqual([1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4]);
-  });
-});
 
 describe('firstBracketRound', () => {
   it('pairs 8 players in the standard seed layout', () => {
@@ -196,79 +177,6 @@ describe('nextBracketRound', () => {
 });
 
 describe('singleEliminationStandings', () => {
-  describe('over tournament rounds', () => {
-    // Round 1: s1 beat s4, s2 beat s3. Round 2, the final: s1 beat s2.
-    const matches = [
-      ...inRound(1, won('s1', 's4'), won('s2', 's3')),
-      ...inRound(2, won('s1', 's2')),
-    ];
-
-    it('counts only the completed tournament rounds', () => {
-      const standings = singleEliminationStandings(
-        seeds(4),
-        matches,
-        [],
-        completedThrough(1),
-      );
-      expect(placings(standings)).toEqual([
-        ['s1', 1],
-        ['s2', 1],
-        ['s3', 3],
-        ['s4', 3],
-      ]);
-    });
-
-    it('counts every tournament round once the tournament is complete', () => {
-      const standings = singleEliminationStandings(
-        seeds(4),
-        matches,
-        [],
-        COMPLETE_TOURNAMENT,
-      );
-      expect(placings(standings)).toEqual([
-        ['s1', 1],
-        ['s2', 2],
-        ['s3', 3],
-        ['s4', 3],
-      ]);
-    });
-
-    it('lists every player level until tournament round 1 is completed', () => {
-      const standings = singleEliminationStandings(
-        seeds(4),
-        matches,
-        [],
-        completedThrough(0),
-      );
-      expect(placings(standings)).toEqual([
-        ['s1', 1],
-        ['s2', 1],
-        ['s3', 1],
-        ['s4', 1],
-      ]);
-    });
-
-    it('leaves out a bye in a tournament round not yet completed', () => {
-      // s1 had a bye in round 1; s2 and s3 haven't reported their match.
-      const round1 = inRound(1, unreported('s2', 's3'));
-      const byes = roundByes(1, ['s1']);
-      const [before] = singleEliminationStandings(
-        seeds(3),
-        round1,
-        byes,
-        completedThrough(0),
-      );
-      const [after] = singleEliminationStandings(
-        seeds(3),
-        round1,
-        byes,
-        completedThrough(1),
-      );
-      expect(before).toMatchObject({ playerId: 's1', matches: { won: 0 } });
-      expect(after).toMatchObject({ playerId: 's1', matches: { won: 1 } });
-    });
-  });
-
   // s1, s2 and s3 had byes; s4 beat s5, then s1 beat s4 and s3 beat s2.
   const reached = [won('s4', 's5'), won('s1', 's4'), won('s3', 's2')];
   const final = grantedWin('s1', 's3', 's3');
@@ -810,63 +718,5 @@ describe('bracketRounds', () => {
     expect(rounds[2].places).toEqual([
       { bracketPlace: 0, sides: [winnerToCome(1), bye], advancing: null },
     ]);
-  });
-});
-
-describe('byesSendingOn', () => {
-  it('is every bye but that of a player who dropped before the next tournament round was paired with them', () => {
-    // s1 had a bye in round 1 and was paired in round 2; s5 had one in round 2 and dropped.
-    const sent = byesSendingOn(
-      [
-        {
-          round: 1,
-          byes: ['s1', 's2'],
-          nextRoundPlayers: ['s1', 's2', 's3'],
-        },
-        { round: 2, byes: ['s5'], nextRoundPlayers: [] },
-      ],
-      ['s1', 's5'],
-    );
-    expect(sent).toEqual(roundByes(1, ['s1', 's2']));
-  });
-});
-
-describe('the single elimination trophy', () => {
-  const semifinals = [won('s1', 's4'), won('s2', 's3')];
-
-  it('is the winner of the final', () => {
-    const standings = singleEliminationStandings(
-      seeds(4),
-      ...oneCompleteRound([...semifinals, won('s2', 's1')]),
-    );
-    expect(trophyHolders(standings)).toEqual(['s2']);
-  });
-
-  it('is the other finalist alone when one finalist dropped', () => {
-    const standings = singleEliminationStandings(
-      seeds(4),
-      ...oneCompleteRound([...semifinals, forfeited('s1', 's2', 's1')]),
-      ['s1'],
-    );
-    expect(trophyHolders(standings)).toEqual(['s2']);
-  });
-
-  it('is nobody when both finalists dropped', () => {
-    const standings = singleEliminationStandings(
-      seeds(4),
-      ...oneCompleteRound([...semifinals, forfeited('s1', 's2', 's1')]),
-      ['s1', 's2'],
-    );
-    expect(trophyHolders(standings)).toEqual([]);
-  });
-
-  it('is the one player left when the tournament completes before its final', () => {
-    // 4 players, completed after round 1: s1 won, s2 v s3 both dropped.
-    const standings = singleEliminationStandings(
-      seeds(4),
-      ...oneCompleteRound([won('s1', 's4'), forfeited('s2', 's3', 's2')]),
-      ['s2', 's3'],
-    );
-    expect(trophyHolders(standings)).toEqual(['s1']);
   });
 });

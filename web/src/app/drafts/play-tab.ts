@@ -18,11 +18,11 @@ import {
   type DraftView,
   type ReopenRoundView,
   type MatchView,
-  MIN_TOURNAMENT_PLAYERS,
   type SwissRoundOption,
   type TournamentFormat,
   type TournamentSetupRequest,
 } from 'contract';
+import { MIN_TOURNAMENT_PLAYERS } from 'engine';
 import type { Observable } from 'rxjs';
 import { DialogShell } from '../dialog-shell';
 import { formatName, summaryOf, SWISS_ROUND_OPTION_NAMES } from './tournament-format-names';
