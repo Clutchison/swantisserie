@@ -8,7 +8,7 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 ## Steps
 
-1. Call the Skill tool with `writing-for-agents` for the writing style guide.
+1. Call the Skill tool with `writing-for-agents` for the style guide to steering files.
 
 2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine. If the user doesn't specify a session, default to the current one.
 
@@ -24,7 +24,7 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 4. Present these candidates to the user, in order of severity.
 
-5. For each lesson the user accepts, ask whether it would help every project, not just this one. If it would, also file it on the starter repo the project was built from: read `starter_repo` from `.claude/starter.json` and run `gh issue create -R <starter_repo> --label lesson`, with the rule, why it exists, and its origin (this repo and what went wrong) in the body. If `starter_repo` is absent, tell the user and print the issue title and body instead.
+5. For each lesson the user accepts, ask whether it would help every project, not just this one. If it would, also file it on the starter repo the project was built from: read `starter_repo` from `.claude/starter.json`, then search its open issues first (`gh issue list -R <starter_repo> --state open --search '<key words>'`). When one matches, comment on it with the new occurrence (this repo and what went wrong) instead of filing, so the evidence for one bug stays in one issue. Otherwise run `gh issue create -R <starter_repo> --label lesson`, with the rule, why it exists, and its origin (this repo and what went wrong) in the body. If `starter_repo` is absent, tell the user and print the issue title and body instead.
 
 ## Reference
 

@@ -1,1 +1,6 @@
+# starter:begin
+# Every checkout gets LF line endings, Windows included: a CRLF checkout fails
+# shellcheck (SC1017) and prettier on every file.
+* text=auto eol=lf
+# starter:end
 * text=auto eol=lf

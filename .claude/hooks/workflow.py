@@ -1,8 +1,8 @@
 """What the hooks and the merge scripts share: the git workflow, as code.
 
-Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr and
-scripts/squash-ticket import it from this directory. Rules it encodes are the Branch
-rules in docs/agents/issue-tracker.md:
+Not a hook: no setting runs it. git_guardrails.py, catch_up.py, scripts/merge-pr,
+scripts/squash-ticket and scripts/spec-log import it from this directory. Rules it
+encodes are the Branch rules in docs/agents/issue-tracker.md:
 
 - ticket branches are flat, `<PREFIX>-<issue#>` (and `<PREFIX>-<spec#>-review` for a
   spec's review fixes), with PREFIX from `.claude/starter.json` key `prefix`;
@@ -15,6 +15,21 @@ rules in docs/agents/issue-tracker.md:
 
 catch_up() is the one catch-up: the SessionStart hook runs it for PRs merged in the
 web UI, and scripts/merge-pr runs it once its PR has merged.
+
+set_up() is the one way a script sets up a worktree it is about to check or leave
+checked out (scripts/setup, as CI runs it before scripts/check).
+
+gh_out() runs a gh command and returns its output, raising RuntimeError when it fails;
+gh_json() parses that output as JSON.
+
+triage_labels() reads the tracker's labels from docs/agents/triage-labels.md.
+
+Ignored build output is regenerable (regenerable()): the names in CACHES plus those
+the project lists in its owned .claude/regenerable, one per line. Only an ignored path
+can be regenerable, so a listed name never hides a file git would commit. An ignored
+folder holding no files at any depth (is_empty_tree(), read on disk; a symlink is
+content) is no change either, so changes() drops both; `worktrees` is never listed,
+since a non-empty .claude/worktrees/ holds real work.
 """
 
 import json
@@ -23,6 +38,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from typing import NamedTuple, Optional
@@ -35,7 +51,10 @@ GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMM
            "GIT_OBJECT_DIRECTORY")
 # ignored paths that are only build or install output, so removing them loses nothing
 CACHES = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "node_modules",
-          ".venv")
+          ".venv", "dist", ".angular", "test-results", "playwright-report", "build",
+          "coverage")
+# the project's own regenerable directory names (owned, seeded with comments only)
+REGENERABLE = os.path.join(".claude", "regenerable")
 # the commit status merge-pr --local-green posts; the ruleset requires it
 CHECK_CONTEXT = "check"
 
@@ -47,19 +66,49 @@ def clean_git_env():
 
 # --- processes -------------------------------------------------------------------
 
-def run(argv, cwd, timeout=None):
-    """Run argv in cwd; return (returncode, stdout, stderr). On timeout kill its whole
-    process group and return returncode None; one that can't start returns 127."""
+def script(path, *args):
+    """argv that starts the script at path with args on this OS. Windows cannot start a
+    script by its #! line (WinError 193), so there a Python script runs under this
+    interpreter and a shell script under sh (Git Bash's); elsewhere the #! line does."""
+    argv = [str(path), *map(str, args)]
+    if os.name != "nt" or not os.path.isfile(argv[0]):
+        return argv
+    with open(argv[0], "rb") as f:
+        first = f.readline().decode("utf-8", "replace").rstrip()
+    if not first.startswith("#!"):
+        return argv
+    if "python" in first:
+        return [sys.executable, *argv]
+    if first.endswith("sh"):
+        return ["sh", *argv]
+    return argv
+
+
+def kill_tree(proc):
+    """Kill proc and every process it started: its process group (started with
+    start_new_session) on POSIX; on Windows, which has no killpg, its process tree."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       stdin=subprocess.DEVNULL, capture_output=True)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def run(argv, cwd, timeout=None, encoding=None):
+    """Run argv in cwd; return (returncode, stdout, stderr), decoded with encoding (the
+    locale's when None). On timeout kill its whole process group and return returncode
+    None; one that can't start returns 127."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                errors="replace", start_new_session=True)
+                                encoding=encoding, errors="replace",
+                                start_new_session=True)
     except OSError as e:
         return 127, "", str(e)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        kill_tree(proc)
         proc.communicate()
         return None, "", ""
     return proc.returncode, out, err
@@ -67,6 +116,21 @@ def run(argv, cwd, timeout=None):
 
 def git(cwd, *args, timeout=None):
     return run(["git", *args], cwd, timeout)
+
+
+def gh_out(cwd, *args):
+    """gh's stdout, read as UTF-8 (as gh writes it); raise RuntimeError naming the call
+    on failure."""
+    code, out, err = run(["gh", *args], cwd, encoding="utf-8")
+    if code != 0:
+        raise RuntimeError(f"`gh {' '.join(args)}` failed: {err.strip()}")
+    return out
+
+
+def gh_json(cwd, *args):
+    """gh's stdout parsed as JSON; raise RuntimeError naming the call on failure, and
+    ValueError when the output is not JSON."""
+    return json.loads(gh_out(cwd, *args))
 
 
 def git_out(cwd, *args):
@@ -84,7 +148,7 @@ def one_line(text):
 def main_checkout(here):
     """The main checkout of the repo holding here (from any worktree)."""
     common = git_out(here, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return os.path.dirname(common)
+    return os.path.dirname(os.path.normpath(common))  # git says C:/... on Windows
 
 
 def config(here):
@@ -99,6 +163,23 @@ def config(here):
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+TRIAGE_LABELS = os.path.join("docs", "agents", "triage-labels.md")
+_LABEL_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*$")
+
+
+def triage_labels(root):
+    """[(label, meaning)] for every row of a table in root's docs/agents/triage-labels.md
+    whose first cell is a backquoted label, in order; None if the doc is absent. The
+    doc is the one list of the tracker's labels: scripts/apply-ruleset creates them and
+    scripts/squash-ticket refuses while one is missing."""
+    try:
+        with open(os.path.join(root, TRIAGE_LABELS)) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    return [(m.group(1), m.group(2)) for m in map(_LABEL_ROW.match, lines) if m]
 
 
 def branch_of(directory):
@@ -135,7 +216,7 @@ def look_up(directory, wanted, seconds):
             out, err = proc.communicate(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             # kill the whole group: a child of gh holding the pipes would keep us waiting
-            os.killpg(proc.pid, signal.SIGKILL)
+            kill_tree(proc)
             proc.communicate()
             answers[name] = Failed(f"stopped at the {seconds}s deadline")
             continue
@@ -324,22 +405,87 @@ def working_in(directory):
     return found
 
 
-def regenerable(line):
+def listed_regenerable(tree):
+    """The directory names tree's .claude/regenerable lists (blank lines and # comments
+    skipped); () when it has none."""
+    try:
+        with open(os.path.join(tree, REGENERABLE)) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ()
+    return tuple(name.strip().strip("/") for name in lines
+                 if name.strip() and not name.strip().startswith("#"))
+
+
+_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f",
+            "r": "\r", '"': '"', "\\": "\\"}
+
+
+def status_path(line):
+    """The path of a `git status --porcelain` line, unquoted: git wraps one holding
+    a space, a quote, a backslash or a control character in quotes, C-escaped
+    (`!! "ig a/"`); a byte it writes as octal (`\\303`)."""
+    path = line[3:]
+    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
+        return path
+    out, i, body = bytearray(), 0, path[1:-1]
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+            out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+            i += 4
+        elif c == "\\" and i + 1 < len(body):
+            out += _ESCAPES.get(body[i + 1], body[i + 1]).encode("utf-8")
+            i += 2
+        else:
+            out += c.encode("utf-8")
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
+def regenerable(line, names=()):
     """Whether a `git status --porcelain --ignored=matching` line is ignored build or
-    install output, which removing a worktree loses nothing by deleting."""
-    path = line[3:].rstrip("/")
+    install output, which removing a worktree loses nothing by deleting: a path with a
+    part named in CACHES or names, a .pyc or an .egg-info."""
+    path = status_path(line).rstrip("/")
     return line.startswith("!! ") and (path.endswith(".pyc") or any(
-        part in CACHES or part.endswith(".egg-info") for part in path.split("/")))
+        part in CACHES or part in names or part.endswith(".egg-info")
+        for part in path.split("/")))
+
+
+def is_empty_tree(folder):
+    """Whether folder is a real folder holding nothing but folders, at any depth. A
+    symlink, to anything, is content and is not followed. Walked with a stack, so no
+    depth is too deep."""
+    if os.path.islink(folder):
+        return False
+    stack = [folder]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    if not entry.is_dir(follow_symlinks=False):
+                        return False
+                    stack.append(entry.path)
+        except OSError:  # gone, not a folder, unreadable: assume it holds work
+            return False
+    return True
 
 
 def changes(path, untracked_all=False):
-    """Uncommitted changes, untracked and ignored files in path, but not build output."""
+    """Uncommitted changes, untracked and ignored files in path, but not build output
+    (regenerable()) and not an ignored folder holding no files (is_empty_tree()):
+    git prints the same `!! dir/` line for an empty folder and a full one, so that is
+    read on disk."""
     extra = ["--untracked-files=all"] if untracked_all else []
+    names = listed_regenerable(path)
     # quotePath off: git would C-quote a non-ASCII path, hiding it from regenerable
     return [line for line in git_out(path, "-c", "core.quotePath=false", "status",
                                      "--porcelain", "--ignored=matching",
                                      *extra).splitlines()
-            if not regenerable(line)]
+            if not regenerable(line, names)
+            and not (line.startswith("!! ") and status_path(line).endswith("/")
+                     and is_empty_tree(os.path.join(path, status_path(line))))]
 
 
 def is_commit(main, ref):
@@ -431,26 +577,47 @@ def catch_up(here, seconds):
     return lines
 
 
-# --- local green -----------------------------------------------------------------
+# --- setting up and checking a worktree --------------------------------------------
+
+def set_up(tree, say=print, env=None):
+    """Run tree's scripts/setup in tree, as CI does before scripts/check; return
+    whether it passed (True when tree has none). Its output goes to this process's.
+    env, when given, replaces this process's environment for it."""
+    exe = os.path.join(tree, "scripts", "setup")
+    if not os.path.exists(exe):
+        return True
+    say(f"running scripts/setup in {tree}")
+    try:
+        code = subprocess.run(script(exe), cwd=tree, env=env).returncode
+    except OSError as e:
+        say(f"scripts/setup could not start in {tree}: {one_line(e)}")
+        return False
+    if code != 0:
+        say(f"scripts/setup failed in {tree} (exit {code})")
+    return code == 0
+
 
 def check_locally(main, sha, say=print):
-    """Run scripts/setup (if any) then scripts/check on commit sha, in a throwaway
-    worktree; return whether both passed. Their output goes to this process's."""
+    """Set up (set_up()) then run scripts/check on commit sha, in a throwaway worktree;
+    return whether both passed. Their output goes to this process's. Both run with
+    CI=1, as in CI, so scripts/check runs the CI-only steps (scripts/check.d/ci/) too:
+    a local green stands in for CI's and must not check less."""
+    env = {**os.environ, "CI": "1"}
     tmp = tempfile.mkdtemp(prefix="local-green-")
     path = os.path.join(tmp, "tree")
     try:
         git_out(main, "worktree", "add", "--quiet", "--detach", path, sha)
-        for step in ("scripts/setup", "scripts/check"):
-            exe = os.path.join(path, step)
-            if not os.path.exists(exe):
-                if step == "scripts/check":
-                    say(f"local green: {sha[:12]} has no scripts/check")
-                    return False
-                continue
-            say(f"local green: running {step} on {sha[:12]}")
-            if subprocess.run([exe], cwd=path).returncode != 0:
-                say(f"local green: {step} failed on {sha[:12]}")
-                return False
+        exe = os.path.join(path, "scripts", "check")
+        if not os.path.exists(exe):
+            say(f"local green: {sha[:12]} has no scripts/check")
+            return False
+        if not set_up(path, say, env):  # it says why
+            return False
+        say(f"local green: running scripts/check on {sha[:12]} with CI=1, as CI does, "
+            "so its CI-only steps (scripts/check.d/ci/) run too")
+        if subprocess.run(script(exe), cwd=path, env=env).returncode != 0:
+            say(f"local green: scripts/check failed on {sha[:12]}")
+            return False
         return True
     finally:
         git(main, "worktree", "remove", "--force", path)
