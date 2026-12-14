@@ -140,6 +140,12 @@ const stopHere = (req: ReturnType<typeof http.expectOne>) =>
   });
 
 describe('choosing a set list on the create form', () => {
+  // While the api is still counting, the picker asks again on a timer. With real
+  // timers that ask can go out during `whenStable`, which then waits on it forever.
+  // Faked, it goes out only as `vi.waitFor` advances the clock (#991).
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => vi.useRealTimers());
+
   it('offers the sets on the platform, newest first, each with how many cards it adds', async () => {
     const { page } = await openSets();
 
